@@ -174,16 +174,19 @@ impl Lang {
             (Lang::Es, Move) => "mover",
             (Lang::Es, Rename) => "cambiar nombre",
             (Lang::Es, NewFolder) => "nueva carpeta",
+            (Lang::Es, NewFile) => "nuevo archivo",
             (Lang::Es, Trash) => "mover a la papelera",
             (Lang::Ca, Copy) => "copiar",
             (Lang::Ca, Move) => "moure",
             (Lang::Ca, Rename) => "canviar el nom",
             (Lang::Ca, NewFolder) => "carpeta nova",
+            (Lang::Ca, NewFile) => "fitxer nou",
             (Lang::Ca, Trash) => "moure a la paperera",
             (Lang::En, Copy) => "copy",
             (Lang::En, Move) => "move",
             (Lang::En, Rename) => "rename",
             (Lang::En, NewFolder) => "new folder",
+            (Lang::En, NewFile) => "new file",
             (Lang::En, Trash) => "move to Trash",
         }
     }
@@ -195,6 +198,43 @@ impl Lang {
             Lang::Es => format!("Deshecho: {l}"),
             Lang::Ca => format!("Desfet: {l}"),
             Lang::En => format!("Undid {l}"),
+        }
+    }
+
+    /// "3 archivos, 2 carpetas" (contenido de una carpeta en Propiedades).
+    pub fn contents(self, files: u64, folders: u64) -> String {
+        let (file, files_word, folder, folders_word) = match self {
+            Lang::Es => ("archivo", "archivos", "carpeta", "carpetas"),
+            Lang::Ca => ("fitxer", "fitxers", "carpeta", "carpetes"),
+            Lang::En => ("file", "files", "folder", "folders"),
+        };
+        let f = if files == 1 { file } else { files_word };
+        let d = if folders == 1 { folder } else { folders_word };
+        format!("{files} {f}, {folders} {d}")
+    }
+
+    /// "(2 sin acceso)": entradas que no se pudieron leer al sumar tamaños.
+    pub fn unreadable(self, n: u64) -> String {
+        match self {
+            Lang::Es => format!(" ({n} sin acceso)"),
+            Lang::Ca => format!(" ({n} sense accés)"),
+            Lang::En => format!(" ({n} unreadable)"),
+        }
+    }
+
+    /// "3: comando desconocido «x»", en el idioma de la interfaz.
+    pub fn keymap_line_error(self, error: &crate::app::bindings::LineError) -> String {
+        use crate::app::bindings::LineError::*;
+        match (self, error) {
+            (Lang::Es, MissingEquals { line, text }) => format!("{line}: falta «=» en «{text}»"),
+            (Lang::Ca, MissingEquals { line, text }) => format!("{line}: falta «=» a «{text}»"),
+            (Lang::En, MissingEquals { line, text }) => format!("{line}: missing “=” in “{text}”"),
+            (Lang::Es, UnknownCommand { line, id }) => format!("{line}: comando desconocido «{id}»"),
+            (Lang::Ca, UnknownCommand { line, id }) => format!("{line}: ordre desconeguda «{id}»"),
+            (Lang::En, UnknownCommand { line, id }) => format!("{line}: unknown command “{id}”"),
+            (Lang::Es, InvalidShortcut { line, keys }) => format!("{line}: atajo no válido «{}»", keys.join(", ")),
+            (Lang::Ca, InvalidShortcut { line, keys }) => format!("{line}: drecera no vàlida «{}»", keys.join(", ")),
+            (Lang::En, InvalidShortcut { line, keys }) => format!("{line}: invalid shortcut “{}”", keys.join(", ")),
         }
     }
 
@@ -314,6 +354,35 @@ pub struct Strings {
     pub s3_keys_required: &'static str,
     pub s3_endpoint_invalid: &'static str,
     pub s3_connections_error: &'static str,
+    pub go_back: &'static str,
+    pub go_forward: &'static str,
+    pub new_file: &'static str,
+    pub duplicate: &'static str,
+    pub copy_path: &'static str,
+    pub path_copied: &'static str,
+    pub open_terminal: &'static str,
+    pub no_terminal: &'static str,
+    pub open_with: &'static str,
+    pub open_failed: &'static str,
+    pub properties: &'static str,
+    pub find: &'static str,
+    pub find_prompt: &'static str,
+    pub no_match: &'static str,
+    pub find_hint: &'static str,
+    pub prop_kind: &'static str,
+    pub prop_contents: &'static str,
+    pub prop_location: &'static str,
+    pub prop_accessed: &'static str,
+    pub prop_permissions: &'static str,
+    pub prop_owner: &'static str,
+    pub prop_link: &'static str,
+    pub calculating: &'static str,
+    pub kind_folder: &'static str,
+    pub kind_file: &'static str,
+    pub kind_link: &'static str,
+    pub kind_other: &'static str,
+    pub kind_mixed: &'static str,
+    pub close: &'static str,
 }
 
 static ES: Strings = Strings {
@@ -419,6 +488,35 @@ static ES: Strings = Strings {
     s3_keys_required: "Escribe la access key y la secret key",
     s3_endpoint_invalid: "El host debe empezar por http:// o https://",
     s3_connections_error: "Conexiones S3:",
+    go_back: "Atrás",
+    go_forward: "Adelante",
+    new_file: "Nuevo archivo",
+    duplicate: "Duplicar",
+    copy_path: "Copiar ruta",
+    path_copied: "Ruta copiada al portapapeles",
+    open_terminal: "Abrir terminal aquí",
+    no_terminal: "No se encontró ninguna terminal. Define $TERMINAL",
+    open_with: "Abrir con…",
+    open_failed: "No se pudo abrir",
+    properties: "Propiedades",
+    find: "Buscar en la carpeta",
+    find_prompt: "Buscar",
+    no_match: "Sin coincidencias",
+    find_hint: "⏎ ir · ↑↓ anterior/siguiente · Esc cerrar",
+    prop_kind: "Tipo",
+    prop_contents: "Contenido",
+    prop_location: "Ubicación",
+    prop_accessed: "Último acceso",
+    prop_permissions: "Permisos",
+    prop_owner: "Propietario",
+    prop_link: "Enlace a",
+    calculating: "Calculando…",
+    kind_folder: "Carpeta",
+    kind_file: "Archivo",
+    kind_link: "Enlace simbólico",
+    kind_other: "Archivo especial",
+    kind_mixed: "Varios",
+    close: "Cerrar",
 };
 
 static CA: Strings = Strings {
@@ -524,6 +622,35 @@ static CA: Strings = Strings {
     s3_keys_required: "Escriu l’access key i la secret key",
     s3_endpoint_invalid: "El host ha de començar per http:// o https://",
     s3_connections_error: "Connexions S3:",
+    go_back: "Enrere",
+    go_forward: "Endavant",
+    new_file: "Fitxer nou",
+    duplicate: "Duplica",
+    copy_path: "Copia el camí",
+    path_copied: "Camí copiat al porta-retalls",
+    open_terminal: "Obre un terminal aquí",
+    no_terminal: "No s'ha trobat cap terminal. Defineix $TERMINAL",
+    open_with: "Obre amb…",
+    open_failed: "No s'ha pogut obrir",
+    properties: "Propietats",
+    find: "Cerca a la carpeta",
+    find_prompt: "Cerca",
+    no_match: "Cap coincidència",
+    find_hint: "⏎ anar-hi · ↑↓ anterior/següent · Esc tancar",
+    prop_kind: "Tipus",
+    prop_contents: "Contingut",
+    prop_location: "Ubicació",
+    prop_accessed: "Darrer accés",
+    prop_permissions: "Permisos",
+    prop_owner: "Propietari",
+    prop_link: "Enllaç a",
+    calculating: "Calculant…",
+    kind_folder: "Carpeta",
+    kind_file: "Fitxer",
+    kind_link: "Enllaç simbòlic",
+    kind_other: "Fitxer especial",
+    kind_mixed: "Diversos",
+    close: "Tanca",
 };
 
 static EN: Strings = Strings {
@@ -629,6 +756,35 @@ static EN: Strings = Strings {
     s3_keys_required: "Enter the access key and the secret key",
     s3_endpoint_invalid: "The host must start with http:// or https://",
     s3_connections_error: "S3 connections:",
+    go_back: "Back",
+    go_forward: "Forward",
+    new_file: "New File",
+    duplicate: "Duplicate",
+    copy_path: "Copy Path",
+    path_copied: "Path copied to clipboard",
+    open_terminal: "Open Terminal Here",
+    no_terminal: "No terminal found. Set $TERMINAL",
+    open_with: "Open With…",
+    open_failed: "Couldn't open",
+    properties: "Properties",
+    find: "Find in Folder",
+    find_prompt: "Find",
+    no_match: "No matches",
+    find_hint: "⏎ go · ↑↓ previous/next · Esc close",
+    prop_kind: "Kind",
+    prop_contents: "Contents",
+    prop_location: "Location",
+    prop_accessed: "Accessed",
+    prop_permissions: "Permissions",
+    prop_owner: "Owner",
+    prop_link: "Links to",
+    calculating: "Calculating…",
+    kind_folder: "Folder",
+    kind_file: "File",
+    kind_link: "Symbolic link",
+    kind_other: "Special file",
+    kind_mixed: "Several",
+    close: "Close",
 };
 
 #[cfg(test)]

@@ -14,6 +14,7 @@ use super::{DownloadRequest, Explorer, LocationInput, Modal, Rename};
 use crate::{
     backend::Location,
     fs::{self, Entry, SortColumn},
+    history::Step,
     input::LineInput,
     watch::DirWatcher,
 };
@@ -24,7 +25,32 @@ impl Explorer {
     }
 
     /// `select` = nombre que debe quedar con el cursor (p. ej. la carpeta de la que se sube).
+    /// Ir a otro sitio queda en el historial (Atrás).
     pub fn navigate_to(&mut self, location: Location, select: Option<OsString>, cx: &mut Context<Self>) {
+        // `generation == 0`: primera carga, no hay de dónde venir.
+        if location != self.source && self.generation > 0 {
+            self.history.visit(self.current_step());
+        }
+        self.open_location(location, select, cx);
+    }
+
+    fn current_step(&self) -> Step<Location> {
+        Step { location: self.source.clone(), cursor: self.cursor_entry().map(|entry| entry.name.clone()) }
+    }
+
+    pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(step) = self.history.back(self.current_step()) {
+            self.open_location(step.location, step.cursor, cx);
+        }
+    }
+
+    pub fn go_forward(&mut self, cx: &mut Context<Self>) {
+        if let Some(step) = self.history.forward(self.current_step()) {
+            self.open_location(step.location, step.cursor, cx);
+        }
+    }
+
+    fn open_location(&mut self, location: Location, select: Option<OsString>, cx: &mut Context<Self>) {
         let refresh = location == self.source;
         if !refresh {
             // Las filas y las acciones pendientes pertenecen al directorio anterior.
@@ -237,10 +263,7 @@ impl Explorer {
             self.navigate_to(location, None, cx);
         } else if self.caps().open_files {
             let path = self.cwd.join(&entry.name);
-            // En un hilo aparte para recoger el proceso (sin zombis) y no bloquear.
-            std::thread::spawn(move || {
-                let _ = std::process::Command::new(crate::keymap::Platform::CURRENT.opener()).arg(path).status();
-            });
+            self.open_file(path, cx);
         }
     }
 

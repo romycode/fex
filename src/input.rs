@@ -34,7 +34,7 @@ impl LineInput {
     }
 
     pub fn select_all(&mut self) {
-        self.sel = (!self.text.is_empty()).then(|| 0..self.text.len());
+        self.sel = (!self.text.is_empty()).then_some(0..self.text.len());
         self.cursor = self.text.len();
     }
 

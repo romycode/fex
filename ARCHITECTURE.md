@@ -12,13 +12,15 @@ app/               aplicación (GPUI)
   bindings.rs      atajos efectivos: por defecto + keymap del usuario
   selection.rs     cursor y selección múltiple (puro, testeado)
   navigation.rs    listar, refrescar, ordenar, rutas, S3
-  file_ops.rs      copiar, pegar, papelera, renombrar, carpetas
+  file_ops.rs      copiar, pegar, papelera, renombrar, carpetas, nuevo archivo, duplicar
+  tools.rs         abrir con, terminal, copiar ruta, propiedades, buscar en la carpeta
   jobs.rs          trabajos en segundo plano, avisos, deshacer
   view/            solo render: sidebar, toolbar, list, overlays, status
 keymap.rs          atajos como datos ("mod-shift-n") y diferencias Linux/macOS
 config.rs          directorio de configuración por plataforma (keymap, pins, conexiones S3)
 backend.rs         Location, Item, Capabilities y operaciones comunes  ← extensión de backends
 fs.rs ops.rs safe_fs.rs undo.rs watch.rs sidebar.rs s3/ (listar y escribir; fake.rs para tests)
+history.rs find.rs properties.rs launch.rs (atrás/adelante, buscar, propiedades, abrir y terminal)
                    dominio puro, sin GPUI, con tests propios
 theme.rs icons.rs i18n.rs input.rs
                    presentación compartida

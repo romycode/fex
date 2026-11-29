@@ -15,7 +15,12 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
 - El listado no hace `stat`: usa `d_type` vía `file_type()`. Tamaño y fecha llegan en una segunda pasada en background.
 - Descarta resultados de navegaciones obsoletas mediante un contador de generación.
 - Al subir de nivel, mantiene seleccionado el directorio del que vienes.
-- Abre los ficheros con la aplicación predeterminada del sistema.
+- Abre los ficheros con la aplicación predeterminada del sistema y avisa si no se pueden abrir. **Abrir con…** pregunta la aplicación mediante el portal de freedesktop (Linux).
+- **Atrás y Adelante** (`Alt+←`/`Alt+→`, `⌘[`/`⌘]` en macOS, o los botones laterales del ratón), con la fila de la que saliste seleccionada al volver.
+- **Buscar en la carpeta** (`Ctrl+F` o `/`): el cursor salta a la primera entrada que empieza por lo escrito, o que lo contiene; `↑`/`↓` recorren las coincidencias, `Enter` se queda ahí y `Esc` vuelve a donde estabas.
+- **Propiedades** (`Ctrl+I`): tipo, tamaño total y contenido de las carpetas (recorrido en un hilo propio, sin seguir symlinks, que se corta al cerrar), fechas, permisos y propietario.
+- **Abrir terminal aquí** (`F4`): usa `$TERMINAL`, `xdg-terminal-exec` o la primera terminal conocida que esté instalada; en macOS, Terminal.
+- **Copiar ruta** (`Ctrl+Alt+C`) de la selección, o de la carpeta actual desde el menú de una zona vacía.
 - Tema claro y oscuro. En modo Auto sigue la apariencia del sistema y cambia en caliente. Se puede forzar con `--light`/`--dark` o con el botón.
 - Barra lateral con los directorios habituales del usuario y migas de pan clicables.
 - **Carpetas fijadas** en la barra lateral. Fija la carpeta actual con el botón de la chincheta o con `Ctrl+D`. Los accesos se guardan entre sesiones.
@@ -33,7 +38,8 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
   - papelera del sistema mediante freedesktop en Linux y Foundation en macOS.
   - borrado permanente con confirmación. No sigue symlinks.
   - renombrado en línea: selecciona el nombre sin extensión, como Nautilus.
-  - nueva carpeta, que entra directamente en modo renombrar.
+  - nueva carpeta y nuevo archivo vacío (`Ctrl+Alt+N`), que entran directamente en modo renombrar.
+  - duplicar (`Ctrl+Shift+D`): copia la selección en la misma carpeta, como `x (copia).txt`.
 - **Portapapeles del sistema**: al copiar deja las rutas como texto. Al pegar acepta rutas y URI `file://`, entradas de Nautilus/GNOME en Linux y archivos copiados desde Finder en macOS.
 - **Deshacer (Ctrl+Z)**, con una pila de 50 pasos. Comprueba la identidad y los metadatos del árbol afectado antes de revertir copiar, mover, renombrar y crear carpetas:
   - papelera → restaura desde la papelera.
@@ -41,6 +47,8 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
   - renombrar → recupera el nombre anterior.
   - copiar → manda las copias a la papelera (no las borra).
   - nueva carpeta → la quita si sigue como quedó al crearla o nombrarla. Crear y nombrar cuentan como un solo paso.
+  - nuevo archivo → lo quita si sigue vacío y sin cambios. Crear y nombrar también son un solo paso.
+  - duplicar → como copiar.
   - Nunca sobrescribe: si el sitio original está ocupado, avisa y no hace nada. El borrado permanente no se puede deshacer.
 - Entrada de rutas con `Ctrl+L` / `⌘L`, con soporte de rutas absolutas, relativas, `~` y `~/`.
 - Ordenación por nombre, tamaño o fecha al pulsar las cabeceras. Conserva las carpetas primero y la selección actual.
@@ -70,6 +78,13 @@ Atajos en Linux:
 | `Ctrl+H` / `.` | ocultos |
 | `Ctrl+D` | fijar o desfijar la carpeta actual |
 | `Ctrl+L` | escribir una ruta (`Enter` abre, `Esc` cancela) |
+| `Alt+←` `Alt+→` · botones laterales del ratón | atrás / adelante |
+| `Ctrl+F` / `/` | buscar en la carpeta |
+| `Ctrl+Alt+N` | nuevo archivo |
+| `Ctrl+Shift+D` | duplicar |
+| `Ctrl+Alt+C` | copiar ruta |
+| `Ctrl+I` / `Alt+⏎` | propiedades |
+| `F4` | abrir terminal aquí |
 | clic derecho | menú contextual |
 | `Esc` | cerrar menú / quitar selección |
 | `Ctrl+K` / `Ctrl+Shift+P` | paleta de comandos |
@@ -211,6 +226,57 @@ Lo que debes mirar:
 - **`app lista`** incluye la inicialización de la plataforma (conexión Wayland y fuentes). Si pasa de ~40 ms, sospecha de fontconfig. La primera vez que se construye su caché es lenta.
 - **`ventana creada` → `primer frame`** es sobre todo la creación del device wgpu/Vulkan y la compilación de shaders. Es el sospechoso nº 1 si no bajas de 200 ms.
 - El tiempo del listado aparece en la barra inferior. No debería influir en el primer frame.
+
+Más herramientas:
+
+```sh
+# Coste de cada frame (dibujar + presentar), por stderr: haz scroll y ciérrala
+ZED_MEASUREMENTS=1 ./target/release/fex DIR 2> frames.log
+
+# OpenGL en vez de Vulkan (oculta el driver Vulkan)
+VK_DRIVER_FILES=/nonexistent.json ./target/release/fex DIR
+
+# Sin GPU: OpenGL por software (llvmpipe)
+VK_DRIVER_FILES=/nonexistent.json LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./target/release/fex DIR
+```
+
+### Resultados de referencia
+
+Medido el 2026-11-30 en Linux (Wayland, CachyOS) con una iGPU AMD Renoir (Radeon Vega, RADV, Mesa 26.3) y 16 hilos de CPU, binario release. La carpeta de 100.000 ficheros estaba en tmpfs: en disco y con la caché fría, listar tarda más.
+
+Arranque (`--exit-after-first-frame`, 5–10 ejecuciones):
+
+| Modo | App lista | Primer frame | exec → salida |
+|---|---|---|---|
+| iGPU Vulkan | ~18 ms | ~118 ms | ~150 ms |
+| iGPU Vulkan, sin caché de shaders | ~18 ms | ~160 ms | ~190 ms |
+| iGPU OpenGL | ~18 ms | ~88 ms | ~132 ms |
+| CPU (llvmpipe) | ~18 ms | ~90 ms | ~167 ms (2,6× más CPU) |
+
+Con 100.000 ficheros el primer frame no cambia (~122 ms): la ventana pinta antes de que llegue el listado.
+
+Listado (`--bench`): 4.171 entradas en 5,5 ms (+5 ms de `stat`); 100.000 en 32–43 ms (+130 ms de `stat`, en segundo plano).
+
+Memoria con la ventana abierta, en reposo:
+
+| Modo | Carpeta | RSS | PSS | Anónima |
+|---|---|---|---|---|
+| iGPU Vulkan | home (15) | 91 MB | 49 MB | 19 MB |
+| iGPU Vulkan | 100.000 ficheros | 111 MB | 69 MB | 38 MB |
+| iGPU OpenGL | 100.000 ficheros | 125 MB | 73 MB | 46 MB |
+| CPU (llvmpipe) | 100.000 ficheros | 189 MB | 140 MB | 89 MB |
+
+Cada entrada cuesta unos 200 B. En reposo la CPU está a cero (sin sondeos ni repintados).
+
+Scroll en la carpeta de 100.000 (`ZED_MEASUREMENTS`, rueda, barra, `PgDn`, `Home`/`End`):
+
+| Modo | Frames | Mediana | p95 | p99 | > 16,7 ms |
+|---|---|---|---|---|---|
+| iGPU Vulkan | 1.099 | 5,3 ms | 6,1 ms | 6,4 ms | 0 |
+| iGPU OpenGL | 1.226 | 6,1 ms | 6,6 ms | 7,0 ms | 0 |
+| CPU (llvmpipe) | 283 | 13,3 ms | 21,8 ms | 25,1 ms | 29 % |
+
+Vulkan sigue por defecto: OpenGL arranca ~30 ms antes, pero pinta cada frame más despacio y usa más memoria. Sin GPU, fex funciona, pero el scroll no es fluido.
 
 ## Siguiente paso si no llega a 200 ms
 

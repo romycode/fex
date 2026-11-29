@@ -22,6 +22,11 @@ impl Entry {
     pub fn remote(key: &str, label: &str, kind: Kind, size: Option<u64>, modified: Option<SystemTime>) -> Self {
         Self { name: key.into(), sort_key: label.to_lowercase(), kind, size, modified }
     }
+
+    /// Nombre visible en minúsculas: lo que compara la búsqueda en la carpeta.
+    pub fn search_key(&self) -> &str {
+        &self.sort_key
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,7 +98,7 @@ pub fn stat_all(dir: &Path, names: Vec<OsString>) -> Vec<(OsString, Option<u64>,
     names
         .into_iter()
         .map(|n| match fs::symlink_metadata(dir.join(&n)) {
-            Ok(m) => (n, m.is_file().then(|| m.len()), m.modified().ok()),
+            Ok(m) => (n, m.is_file().then_some(m.len()), m.modified().ok()),
             Err(_) => (n, None, None),
         })
         .collect()

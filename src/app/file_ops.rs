@@ -139,11 +139,15 @@ impl Explorer {
         // Un único rename(2): no merece la pena ir a background.
         match ops::rename(&self.cwd, &r.original, &new) {
             Ok(()) => {
-                // Renombrar una carpeta recién creada: un único paso de deshacer.
-                let fresh = self.jobs.undo.last().is_some_and(|undo| undo.is_new_folder(&self.cwd.join(&r.original)));
-                if fresh {
+                // Renombrar una carpeta o un fichero recién creados: un único paso de deshacer.
+                let fresh = self
+                    .jobs
+                    .undo
+                    .last()
+                    .and_then(|undo| undo.renamed_new_item(&self.cwd.join(&r.original), self.cwd.join(&new)));
+                if let Some(fresh) = fresh {
                     self.jobs.undo.pop();
-                    if let Ok(undo) = (Undo::NewFolder { path: self.cwd.join(&new) }).guard() {
+                    if let Ok(undo) = fresh.guard() {
                         self.jobs.push_undo(undo);
                     }
                 } else if OsStr::new(&new) != r.original
@@ -244,6 +248,40 @@ impl Explorer {
             }
             Err(NameError::Io(e)) => self.set_notice(Notice::Error(e.to_string()), cx),
             Err(_) => {}
+        }
+    }
+}
+
+impl Explorer {
+    /// Fichero vacío en la carpeta actual, que entra directamente en modo renombrar.
+    pub fn new_file(&mut self, cx: &mut Context<Self>) {
+        if !self.can_start_job() || !self.source.is_local() {
+            return;
+        }
+        self.menu = None;
+        if matches!(self.modal, Modal::Rename(_)) {
+            self.modal = Modal::None;
+        }
+        // Un único open(2) con O_EXCL, sin esperar a un hilo.
+        match ops::mkfile(&self.cwd, self.lang.t().new_file) {
+            Ok(name) => {
+                if let Ok(undo) = (Undo::NewFile { path: self.cwd.join(&name) }).guard() {
+                    self.jobs.push_undo(undo);
+                }
+                self.pending_rename = Some(name.clone());
+                self.reload(vec![name], cx);
+            }
+            Err(NameError::Io(e)) => self.set_notice(Notice::Error(e.to_string()), cx),
+            Err(_) => {}
+        }
+    }
+
+    /// Copia la selección en la misma carpeta ("x (copia).txt"). Se deshace como una copia.
+    pub fn duplicate(&mut self, cx: &mut Context<Self>) {
+        let items = self.target_items();
+        if !items.is_empty() {
+            self.menu = None;
+            self.paste_items(items, self.source.clone(), Op::Copy, cx);
         }
     }
 }

@@ -16,6 +16,7 @@ mod jobs;
 mod navigation;
 mod s3_connections;
 pub mod selection;
+mod tools;
 mod view;
 
 use std::{
@@ -81,6 +82,33 @@ pub struct Palette {
     pub selected: usize,
 }
 
+/// Buscar en la carpeta mientras se escribe (`/`). `origin` es donde estaba el cursor:
+/// `Esc` vuelve ahí.
+pub struct Find {
+    pub input: LineInput,
+    pub origin: usize,
+    /// Lo escrito no casa con nada.
+    pub missing: bool,
+}
+
+/// Ventana de propiedades de una selección local.
+pub struct Properties {
+    pub paths: Vec<PathBuf>,
+    /// Datos del elemento cuando hay uno solo.
+    pub single: Option<Result<crate::properties::Single, String>>,
+    /// `None` mientras se recorre.
+    pub totals: Option<crate::properties::Totals>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    _task: Option<Task<()>>,
+}
+
+impl Drop for Properties {
+    /// Cerrar la ventana corta el recorrido de una carpeta enorme.
+    fn drop(&mut self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Lo que captura el teclado. Solo puede haber uno a la vez: el tipo impide estados imposibles
 /// como renombrar con el diálogo de borrado abierto.
 #[derive(Default)]
@@ -90,6 +118,8 @@ pub enum Modal {
     Rename(Rename),
     Location(LocationInput),
     Palette(Palette),
+    Find(Find),
+    Properties(Properties),
     ConfirmDelete(Vec<Item>),
     /// Añadir o editar una conexión S3.
     Connection(connection_form::ConnectionForm),
@@ -127,12 +157,17 @@ pub struct Explorer {
     generation: u64,
     pub status_count: Option<(usize, f64)>,
 
+    /// Atrás / Adelante.
+    pub history: crate::history::History<Location>,
+
     // ------------------------------------------------------------ interacción
     pub selection: Selection,
     pub modal: Modal,
     /// Ventana con bordes redondeados (no maximizada ni a pantalla completa). Lo fija `render`.
     pub framed: bool,
     pub menu: Option<Menu>,
+    /// El comando en curso se lanzó desde el menú de una zona vacía (ver [`commands::run`]).
+    background_action: bool,
     pub clip: Option<Clip>,
     /// Carpeta recién creada que debe entrar en modo renombrar al aparecer en el listado.
     pending_rename: Option<OsString>,
@@ -225,10 +260,12 @@ impl Explorer {
             error: None,
             generation: 0,
             status_count: None,
+            history: Default::default(),
             selection: Selection::default(),
             modal: Modal::None,
             framed: false,
             menu: None,
+            background_action: false,
             clip: None,
             pending_rename: None,
             places: Places { fixed: fs::places(), pins: None, disks: Vec::new(), pin_busy: false },
@@ -326,6 +363,7 @@ impl Explorer {
                         this.bindings = bindings;
                         if let Some(first) = errors.first() {
                             let more = if errors.len() > 1 { this.lang.more_errors(errors.len() - 1) } else { String::new() };
+                            let first = this.lang.keymap_line_error(first);
                             this.set_notice(jobs::Notice::Error(format!("{} {first}{more}", s.keymap_error)), cx);
                         } else if announce {
                             this.set_notice(jobs::Notice::Info(s.keymap_reloaded), cx);
@@ -364,9 +402,7 @@ impl Explorer {
             this.update(cx, |this, cx| match result {
                 Ok(path) => {
                     this.set_notice(jobs::Notice::Info(this.lang.t().keymap_hint), cx);
-                    std::thread::spawn(move || {
-                        let _ = std::process::Command::new(Platform::CURRENT.opener()).arg(path).status();
-                    });
+                    this.open_file(path, cx);
                 }
                 Err(error) => {
                     let message = format!("{} {error}", this.lang.t().keymap_error);
@@ -487,7 +523,7 @@ impl Explorer {
             .filter(|c| c.palette && (c.when)(self))
             .filter_map(|c| commands::fuzzy_score((c.label)(s), query).map(|score| (score, c)))
             .collect();
-        matches.sort_by(|a, b| b.0.cmp(&a.0));
+        matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         matches.into_iter().map(|(_, c)| c).collect()
     }
 
@@ -572,6 +608,33 @@ impl Explorer {
                     palette.input.select_all();
                 } else {
                     self.palette_key(key, ch, command || m.control, cx);
+                }
+                cx.notify();
+                return;
+            }
+            Modal::Properties(_) => {
+                if key == "escape" || key == "enter" {
+                    self.modal = Modal::None;
+                }
+                cx.notify();
+                return;
+            }
+            Modal::Find(find) => {
+                match (command, key) {
+                    (_, "escape") => self.cancel_find(cx),
+                    (_, "enter") => self.modal = Modal::None,
+                    (_, "down") => self.find_step(true, cx),
+                    (_, "up") => self.find_step(false, cx),
+                    (true, "v") => {
+                        paste_line(&mut find.input, cx);
+                        self.find_changed(cx);
+                    }
+                    (true, "a") => find.input.select_all(),
+                    _ => match find.input.key(key, ch, command || m.control) {
+                        InputResult::Commit => self.modal = Modal::None,
+                        InputResult::Cancel => self.cancel_find(cx),
+                        InputResult::Continue => self.find_changed(cx),
+                    },
                 }
                 cx.notify();
                 return;

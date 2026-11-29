@@ -71,11 +71,9 @@ impl<'a> Chord<'a> {
         let mut chord = Chord { command: false, ctrl: false, alt: false, shift: false, key: "" };
         let mut rest = spec;
         // La tecla puede ser "-", así que se consume prefijo a prefijo.
-        loop {
-            let Some((head, tail)) = rest.split_once('-') else { break };
-            if tail.is_empty() {
-                break;
-            }
+        while let Some((head, tail)) = rest.split_once('-')
+            && !tail.is_empty()
+        {
             match head {
                 "mod" => chord.command = true,
                 "ctrl" => chord.ctrl = true,

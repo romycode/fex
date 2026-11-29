@@ -14,6 +14,7 @@ pub enum UndoKind {
     Move,
     Rename,
     NewFolder,
+    NewFile,
     Trash,
 }
 
@@ -39,6 +40,10 @@ pub enum Undo {
     NewFolder {
         path: PathBuf,
     },
+    /// Fichero vacío recién creado.
+    NewFile {
+        path: PathBuf,
+    },
     /// Guarda la ubicación exacta de cada archivo en la papelera.
     Trash {
         paths: Vec<Trashed>,
@@ -58,6 +63,7 @@ impl Undo {
             Undo::Move { .. } => UndoKind::Move,
             Undo::Rename { .. } => UndoKind::Rename,
             Undo::NewFolder { .. } => UndoKind::NewFolder,
+            Undo::NewFile { .. } => UndoKind::NewFile,
             Undo::Trash { .. } => UndoKind::Trash,
             Undo::S3 { kind, .. } => *kind,
         }
@@ -68,7 +74,7 @@ impl Undo {
             Undo::Copy { created } => created.clone(),
             Undo::Move { pairs } => pairs.iter().map(|(_, path)| path.clone()).collect(),
             Undo::Rename { dir, to, .. } => vec![dir.join(to)],
-            Undo::NewFolder { path } => vec![path.clone()],
+            Undo::NewFolder { path } | Undo::NewFile { path } => vec![path.clone()],
             Undo::Trash { .. } | Undo::Guarded { .. } | Undo::S3 { .. } => return Ok(self),
         };
         let snapshots =
@@ -76,11 +82,14 @@ impl Undo {
         Ok(Undo::Guarded { action: Box::new(self), snapshots })
     }
 
-    pub fn is_new_folder(&self, candidate: &std::path::Path) -> bool {
+    /// Es "crear `candidate`" (carpeta o fichero): renombrarlo justo después cuenta como el
+    /// mismo paso. Devuelve el mismo deshacer para el nombre nuevo.
+    pub fn renamed_new_item(&self, candidate: &std::path::Path, renamed: PathBuf) -> Option<Undo> {
         match self {
-            Undo::NewFolder { path } => path == candidate,
-            Undo::Guarded { action, .. } => action.is_new_folder(candidate),
-            _ => false,
+            Undo::NewFolder { path } if path == candidate => Some(Undo::NewFolder { path: renamed }),
+            Undo::NewFile { path } if path == candidate => Some(Undo::NewFile { path: renamed }),
+            Undo::Guarded { action, .. } => action.renamed_new_item(candidate, renamed),
+            _ => None,
         }
     }
 
@@ -143,6 +152,11 @@ impl Undo {
                     r = ops::trash(std::slice::from_ref(&path));
                     r.trashed.clear();
                 }
+                Err(e) => r.errors.push(OpError::Io(file_name(&path), e)),
+            },
+            // `Guarded` ya comprobó que sigue como se creó (vacío): se puede quitar sin papelera.
+            Undo::NewFile { path } => match fs::remove_file(&path) {
+                Ok(()) => r.done = 1,
                 Err(e) => r.errors.push(OpError::Io(file_name(&path), e)),
             },
             Undo::Trash { paths } => restore_from_trash(&paths, &mut r),
@@ -251,6 +265,20 @@ mod tests {
         let d = t.join(ops::mkdir(&t, "Nueva carpeta").unwrap());
         Undo::NewFolder { path: d.clone() }.revert();
         assert!(!d.exists());
+
+        let f = t.join(ops::mkfile(&t, "Nuevo archivo").unwrap());
+        let undo = Undo::NewFile { path: f.clone() }.guard().unwrap();
+        let renamed = undo.renamed_new_item(&f, t.join("otro.txt"));
+        assert!(matches!(renamed, Some(Undo::NewFile { ref path }) if path.ends_with("otro.txt")));
+        assert_eq!(undo.revert().done, 1);
+        assert!(!f.exists());
+
+        // Si ya tiene contenido, no se toca.
+        let f = t.join(ops::mkfile(&t, "Nuevo archivo").unwrap());
+        let undo = Undo::NewFile { path: f.clone() }.guard().unwrap();
+        fs::write(&f, "notas").unwrap();
+        assert_eq!(undo.revert().done, 0);
+        assert_eq!(fs::read_to_string(&f).unwrap(), "notas");
         fs::remove_dir_all(&t).unwrap();
     }
 
