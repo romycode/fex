@@ -118,6 +118,20 @@ pub static COMMANDS: &[Command] = &[
         "left",
         "h",
     ]),
+    cmd("nav.back", |s| s.go_back, |e, cx| e.go_back(cx))
+        .icon(Icon::ArrowLeft)
+        .keys(&["alt-left", "mac:mod-["])
+        .when(|e| e.history.can_go_back()),
+    cmd("nav.forward", |s| s.go_forward, |e, cx| e.go_forward(cx))
+        .icon(Icon::ArrowRight)
+        .keys(&["alt-right", "mac:mod-]"])
+        .when(|e| e.history.can_go_forward()),
+    cmd("nav.open_with", |s| s.open_with, |e, cx| e.open_with(cx)).icon(Icon::Open).when(|e| e.can_open_with()),
+    cmd("nav.terminal", |s| s.open_terminal, |e, cx| e.open_terminal(cx))
+        .icon(Icon::Terminal)
+        .keys(&["f4"])
+        .when(|e| e.source.is_local()),
+    cmd("view.find", |s| s.find, |e, cx| e.start_find(cx)).icon(Icon::Search).keys(&["mod-f", "/"]).when(has_entries),
     cmd("nav.location", |s| s.go_to, |e, cx| e.edit_location(cx)).icon(Icon::Folder).keys(&["mod-l"]).when(|e| e.source.is_local()),
     cmd("nav.s3", |s| s.s3_browse, |e, cx| e.browse_s3(cx)).icon(Icon::Globe),
     cmd("s3.add", |s| s.s3_add, |e, cx| e.add_connection(cx)).icon(Icon::Plus),
@@ -172,6 +186,22 @@ pub static COMMANDS: &[Command] = &[
         .icon(Icon::FolderPlus)
         .keys(&["mod-shift-n"])
         .when(writable),
+    cmd("file.new_file", |s| s.new_file, |e, cx| e.new_file(cx))
+        .icon(Icon::FilePlus)
+        .keys(&["mod-alt-n"])
+        .when(|e| e.source.is_local() && writable(e)),
+    cmd("file.duplicate", |s| s.duplicate, |e, cx| e.duplicate(cx))
+        .icon(Icon::Copy)
+        .keys(&["mod-shift-d"])
+        .when(writable_with_targets),
+    cmd("file.copy_path", |s| s.copy_path, |e, cx| e.copy_path(cx))
+        .icon(Icon::Link)
+        .keys(&["mod-alt-c"])
+        .when(|e| has_items(e) || !matches!(e.source, crate::backend::Location::S3(crate::s3::Location::Buckets { .. }))),
+    cmd("file.properties", |s| s.properties, |e, cx| e.show_properties(cx))
+        .icon(Icon::Info)
+        .keys(&["mod-i", "linux:alt-enter"])
+        .when(|e| e.source.is_local()),
     cmd("file.trash", |s| s.trash, |e, cx| e.trash_selection(cx))
         .icon(Icon::Trash)
         .keys(&["mac:mod-backspace", "delete"])
@@ -217,16 +247,21 @@ use MenuItem::{Cmd, Separator, Single};
 /// Menú al hacer clic derecho sobre una fila.
 pub static ITEM_MENU: &[MenuItem] = &[
     Single("nav.open"),
+    Single("nav.open_with"),
     Separator,
     Cmd("file.download"),
     Cmd("file.cut"),
     Cmd("file.copy"),
     Cmd("file.paste"),
+    Cmd("file.duplicate"),
+    Cmd("file.copy_path"),
     Separator,
     Single("file.rename"),
     Separator,
     Cmd("file.trash"),
     Cmd("file.delete"),
+    Separator,
+    Cmd("file.properties"),
 ];
 
 /// Menú al hacer clic derecho en una zona vacía.
@@ -235,9 +270,15 @@ pub static BACKGROUND_MENU: &[MenuItem] = &[
     Separator,
     Cmd("file.paste"),
     Cmd("file.new_folder"),
+    Cmd("file.new_file"),
+    Separator,
+    Cmd("nav.terminal"),
+    Cmd("file.copy_path"),
     Separator,
     Cmd("view.refresh"),
     Cmd("select.all"),
+    Separator,
+    Cmd("file.properties"),
 ];
 
 /// Comandos visibles de un menú, sin separadores al principio, al final ni repetidos.
@@ -278,8 +319,10 @@ pub fn run(explorer: &mut Explorer, command: &Command, cx: &mut Context<Explorer
     if !(command.when)(explorer) {
         return;
     }
-    explorer.menu = None;
+    // Desde el menú de una zona vacía, las acciones de carpeta son sobre la carpeta actual.
+    explorer.background_action = explorer.menu.take().is_some_and(|menu| !menu.on_item);
     (command.run)(explorer, cx);
+    explorer.background_action = false;
     cx.notify();
 }
 

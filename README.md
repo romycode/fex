@@ -15,7 +15,12 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
 - El listado no hace `stat`: usa `d_type` vía `file_type()`. Tamaño y fecha llegan en una segunda pasada en background.
 - Descarta resultados de navegaciones obsoletas mediante un contador de generación.
 - Al subir de nivel, mantiene seleccionado el directorio del que vienes.
-- Abre los ficheros con la aplicación predeterminada del sistema.
+- Abre los ficheros con la aplicación predeterminada del sistema y avisa si no se pueden abrir. **Abrir con…** pregunta la aplicación mediante el portal de freedesktop (Linux).
+- **Atrás y Adelante** (`Alt+←`/`Alt+→`, `⌘[`/`⌘]` en macOS, o los botones laterales del ratón), con la fila de la que saliste seleccionada al volver.
+- **Buscar en la carpeta** (`Ctrl+F` o `/`): el cursor salta a la primera entrada que empieza por lo escrito, o que lo contiene; `↑`/`↓` recorren las coincidencias, `Enter` se queda ahí y `Esc` vuelve a donde estabas.
+- **Propiedades** (`Ctrl+I`): tipo, tamaño total y contenido de las carpetas (recorrido en un hilo propio, sin seguir symlinks, que se corta al cerrar), fechas, permisos y propietario.
+- **Abrir terminal aquí** (`F4`): usa `$TERMINAL`, `xdg-terminal-exec` o la primera terminal conocida que esté instalada; en macOS, Terminal.
+- **Copiar ruta** (`Ctrl+Alt+C`) de la selección, o de la carpeta actual desde el menú de una zona vacía.
 - Tema claro y oscuro. En modo Auto sigue la apariencia del sistema y cambia en caliente. Se puede forzar con `--light`/`--dark` o con el botón.
 - Barra lateral con los directorios habituales del usuario y migas de pan clicables.
 - **Carpetas fijadas** en la barra lateral. Fija la carpeta actual con el botón de la chincheta o con `Ctrl+D`. Los accesos se guardan entre sesiones.
@@ -33,7 +38,8 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
   - papelera del sistema mediante freedesktop en Linux y Foundation en macOS.
   - borrado permanente con confirmación. No sigue symlinks.
   - renombrado en línea: selecciona el nombre sin extensión, como Nautilus.
-  - nueva carpeta, que entra directamente en modo renombrar.
+  - nueva carpeta y nuevo archivo vacío (`Ctrl+Alt+N`), que entran directamente en modo renombrar.
+  - duplicar (`Ctrl+Shift+D`): copia la selección en la misma carpeta, como `x (copia).txt`.
 - **Portapapeles del sistema**: al copiar deja las rutas como texto. Al pegar acepta rutas y URI `file://`, entradas de Nautilus/GNOME en Linux y archivos copiados desde Finder en macOS.
 - **Deshacer (Ctrl+Z)**, con una pila de 50 pasos. Comprueba la identidad y los metadatos del árbol afectado antes de revertir copiar, mover, renombrar y crear carpetas:
   - papelera → restaura desde la papelera.
@@ -41,6 +47,8 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
   - renombrar → recupera el nombre anterior.
   - copiar → manda las copias a la papelera (no las borra).
   - nueva carpeta → la quita si sigue como quedó al crearla o nombrarla. Crear y nombrar cuentan como un solo paso.
+  - nuevo archivo → lo quita si sigue vacío y sin cambios. Crear y nombrar también son un solo paso.
+  - duplicar → como copiar.
   - Nunca sobrescribe: si el sitio original está ocupado, avisa y no hace nada. El borrado permanente no se puede deshacer.
 - Entrada de rutas con `Ctrl+L` / `⌘L`, con soporte de rutas absolutas, relativas, `~` y `~/`.
 - Ordenación por nombre, tamaño o fecha al pulsar las cabeceras. Conserva las carpetas primero y la selección actual.
@@ -70,6 +78,13 @@ Atajos en Linux:
 | `Ctrl+H` / `.` | ocultos |
 | `Ctrl+D` | fijar o desfijar la carpeta actual |
 | `Ctrl+L` | escribir una ruta (`Enter` abre, `Esc` cancela) |
+| `Alt+←` `Alt+→` · botones laterales del ratón | atrás / adelante |
+| `Ctrl+F` / `/` | buscar en la carpeta |
+| `Ctrl+Alt+N` | nuevo archivo |
+| `Ctrl+Shift+D` | duplicar |
+| `Ctrl+Alt+C` | copiar ruta |
+| `Ctrl+I` / `Alt+⏎` | propiedades |
+| `F4` | abrir terminal aquí |
 | clic derecho | menú contextual |
 | `Esc` | cerrar menú / quitar selección |
 | `Ctrl+K` / `Ctrl+Shift+P` | paleta de comandos |

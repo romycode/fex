@@ -35,6 +35,7 @@ fn wait_for_jobs(app: &mut HeadlessAppContext, handle: gpui::WindowHandle<Explor
 
 #[test]
 fn navigation_sort_and_location_use_real_ui_entry_points() {
+    let _config = crate::config::test_lock();
     let folder = tempfile::tempdir().unwrap();
     let first = folder.path().join("first");
     let second = folder.path().join("second");
@@ -161,6 +162,7 @@ fn screenshot(app: &mut HeadlessAppContext, handle: gpui::WindowHandle<Explorer>
 
 #[test]
 fn commands_drive_keyboard_palette_and_menus() {
+    let _config = crate::config::test_lock();
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_path_buf();
     for name in ["alpha.txt", "beta.rs", "gamma.png"] {
@@ -274,8 +276,16 @@ fn user_config_keymap_and_s3_connections_end_to_end() {
         "file.new_folder = n\nview.theme =\nbogus.command = x\n",
     )
     .unwrap();
-    // Solo este test lee el keymap; los pins también van al directorio temporal.
-    unsafe { std::env::set_var("FEX_CONFIG_DIR", config.path()) };
+    // Su propio keymap; los pins también van al directorio temporal.
+    let _config = crate::config::test_lock();
+    crate::config::set_test_dir(Some(config.path().to_path_buf()));
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            crate::config::set_test_dir(None);
+        }
+    }
+    let _reset = Reset;
     let folder = tempfile::tempdir().unwrap();
     let mut app = HeadlessAppContext::with_platform(
         gpui_platform::current_platform(true).text_system(),
@@ -370,4 +380,133 @@ fn user_config_keymap_and_s3_connections_end_to_end() {
         assert_eq!(e.s3_connections.len(), 1);
         assert!(e.source.is_local());
     }).unwrap();
+}
+
+/// Escribe texto en el campo abierto, carácter a carácter, como el teclado.
+fn type_text(app: &mut HeadlessAppContext, handle: gpui::WindowHandle<Explorer>, text: &str) {
+    for ch in text.chars() {
+        let ch = ch.to_string();
+        let keystroke = Keystroke { modifiers: Default::default(), key: ch.clone(), key_char: Some(ch) };
+        app.update_window(handle.into(), move |_, window, cx| {
+            window.dispatch_event(
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke,
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            )
+        })
+        .unwrap();
+    }
+}
+
+fn cursor_name(app: &mut HeadlessAppContext, handle: gpui::WindowHandle<Explorer>) -> String {
+    handle.update(app, |e, _, _| e.cursor_entry().unwrap().name.to_string_lossy().into_owned()).unwrap()
+}
+
+#[test]
+fn history_find_new_file_duplicate_and_properties() {
+    let _config = crate::config::test_lock();
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_path_buf();
+    std::fs::create_dir_all(root.join("docs/inner")).unwrap();
+    std::fs::write(root.join("docs/inner/a.txt"), "12345").unwrap();
+    for name in ["alpha.txt", "bread.txt", "readme.md"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, root.clone());
+    handle.update(&mut app, |e, _, _| e.lang = crate::i18n::Lang::En).unwrap();
+    // Orden: docs, alpha.txt, bread.txt, readme.md.
+    assert_eq!(cursor_name(&mut app, handle), "docs");
+
+    // Atrás y Adelante, con la fila de la que se salió seleccionada.
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "enter")).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |e, _, _| assert_eq!(e.cwd, root.join("docs"))).unwrap();
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "alt-left")).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |e, _, _| assert_eq!(e.cwd, root)).unwrap();
+    assert_eq!(cursor_name(&mut app, handle), "docs");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "alt-right")).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |e, _, _| {
+        assert_eq!(e.cwd, root.join("docs"));
+        assert!(!e.history.can_go_forward());
+    })
+    .unwrap();
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "alt-left")).unwrap();
+    app.run_until_parked();
+
+    // Buscar: salta a la primera que empieza por lo escrito; ↓ a la siguiente; Esc vuelve.
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "ctrl-f")).unwrap();
+    type_text(&mut app, handle, "rea");
+    assert_eq!(cursor_name(&mut app, handle), "readme.md");
+    screenshot(&mut app, handle, "find");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "down")).unwrap();
+    assert_eq!(cursor_name(&mut app, handle), "bread.txt");
+    type_text(&mut app, handle, "zz");
+    handle.update(&mut app, |e, _, _| assert!(matches!(&e.modal, Modal::Find(f) if f.missing))).unwrap();
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "escape")).unwrap();
+    assert_eq!(cursor_name(&mut app, handle), "docs");
+    handle.update(&mut app, |e, _, _| assert!(matches!(e.modal, Modal::None))).unwrap();
+
+    // Nuevo archivo: entra en modo renombrar; crear y nombrar se deshacen de una vez.
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "ctrl-alt-n")).unwrap();
+    app.run_until_parked();
+    assert!(root.join("New File").is_file());
+    handle.update(&mut app, |e, _, _| assert!(matches!(e.modal, Modal::Rename(_)))).unwrap();
+    type_text(&mut app, handle, "notes");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "enter")).unwrap();
+    app.run_until_parked();
+    assert!(root.join("notes").is_file() && !root.join("New File").exists());
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "ctrl-z")).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(!root.join("notes").exists());
+
+    // Duplicar.
+    handle.update(&mut app, |e, _, _| {
+        e.selection.select_only(e.entries.iter().position(|entry| entry.name == "alpha.txt").unwrap());
+    })
+    .unwrap();
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "ctrl-shift-d")).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert_eq!(std::fs::read_to_string(root.join("alpha (copy).txt")).unwrap(), "alpha.txt");
+
+    // Propiedades de una carpeta: el recorrido cuenta lo de dentro.
+    handle.update(&mut app, |e, _, _| e.selection.select_only(0)).unwrap();
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "ctrl-i")).unwrap();
+    let mut totals = None;
+    for _ in 0..500 {
+        app.run_until_parked();
+        totals = handle
+            .update(&mut app, |e, _, _| match &e.modal {
+                Modal::Properties(p) => p.totals,
+                _ => panic!("Ctrl+I abre Propiedades"),
+            })
+            .unwrap();
+        if totals.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let totals = totals.expect("el recorrido termina");
+    assert_eq!((totals.files, totals.folders, totals.bytes), (1, 1, 5));
+    screenshot(&mut app, handle, "properties");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "escape")).unwrap();
+    handle.update(&mut app, |e, _, _| assert!(matches!(e.modal, Modal::None))).unwrap();
+
+    // Menú de zona vacía: "Copiar ruta" copia la carpeta actual, no la fila con el cursor.
+    handle
+        .update(&mut app, |e, _, cx| {
+            e.menu = Some(crate::app::Menu { pos: gpui::point(px(400.), px(500.)), on_item: false });
+            crate::app::commands::run(e, crate::app::commands::find("file.copy_path"), cx);
+            assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), root.to_str());
+        })
+        .unwrap();
 }

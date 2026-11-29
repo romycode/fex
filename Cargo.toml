@@ -28,6 +28,8 @@ xattr = "1"
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "d2a4fb6ded7c470be25d1541281da3882495b65b", default-features = false, features = ["wayland"] }
 # Papelera freedesktop (~/.local/share/Trash y .Trash-$UID por punto de montaje)
 trash = { version = "5", default-features = false, features = ["freedesktop", "chrono"] }
+# Portal "Abrir con…" (OpenURI con `ask`). GPUI ya lo compila con estas features: no añade nada.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "open_uri"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "d2a4fb6ded7c470be25d1541281da3882495b65b", default-features = false }

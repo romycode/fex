@@ -13,14 +13,18 @@
 mod app;
 mod backend;
 mod config;
+mod find;
 mod fs;
+mod history;
 mod i18n;
 mod icons;
 mod input;
 mod keymap;
+mod launch;
 #[cfg(target_os = "macos")]
 mod macos;
 mod ops;
+mod properties;
 mod s3;
 mod safe_fs;
 mod sidebar;

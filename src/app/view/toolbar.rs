@@ -53,6 +53,46 @@ impl Explorer {
     }
 
     fn render_trail(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        if let Modal::Find(find) = &self.modal {
+            let s = self.lang.t();
+            let (before, selected, after) = find.input.parts();
+            let border = if find.missing { t.error } else { t.accent };
+            return div()
+                .flex_1()
+                .min_w_0()
+                .h(px(34.))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .rounded_md()
+                .border_1()
+                .border_color(border)
+                .bg(t.path_bg)
+                .child(Icon::Search.el(14.).text_color(t.muted))
+                .child(div().flex_none().text_color(t.muted).child(s.find_prompt))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .overflow_hidden()
+                        .child(SharedString::from(before.to_owned()))
+                        .child(div().bg(t.text_selection).child(SharedString::from(selected.to_owned())))
+                        .child(div().w(px(1.)).h(px(18.)).bg(t.accent))
+                        .child(SharedString::from(after.to_owned())),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(if find.missing { t.error } else { t.faint })
+                        .child(if find.missing { s.no_match } else { s.find_hint }),
+                );
+        }
         if let Modal::Location(location) = &self.modal {
             let (input, placeholder) = match location {
                 LocationInput::Local(input) => (input, None),
@@ -136,7 +176,7 @@ impl Explorer {
             match item {
                 None => pending_separator = !buttons.is_empty(),
                 Some(id) => {
-                    if let Some(button) = self.command_button(*id, t, cx) {
+                    if let Some(button) = self.command_button(id, t, cx) {
                         if pending_separator {
                             buttons.push(div().w(px(1.)).h(px(16.)).mx_0p5().bg(t.border).into_any_element());
                             pending_separator = false;
@@ -171,9 +211,37 @@ impl Explorer {
             .flex()
             .items_center()
             .gap_2()
-            .children(self.command_button("nav.up", t, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .child(self.nav_button("nav.back", t, cx))
+                    .child(self.nav_button("nav.forward", t, cx))
+                    .children(self.command_button("nav.up", t, cx)),
+            )
             .child(self.render_trail(t, cx))
             .child(actions)
+    }
+
+    /// Atrás y Adelante siempre ocupan su sitio (atenuados si no hay historial), para que la
+    /// barra no salte al navegar.
+    fn nav_button(&self, id: &'static str, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match self.command_button(id, t, cx) {
+            Some(button) => button.into_any_element(),
+            None => {
+                let command = commands::find(id);
+                div()
+                    .size(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(command.icon.map(|icon| icon.el(16.).text_color(t.faint).opacity(0.5)))
+                    .into_any_element()
+            }
+        }
     }
 
     pub(super) fn render_column_header(&self, t: &Theme, cx: &mut Context<Self>) -> Div {

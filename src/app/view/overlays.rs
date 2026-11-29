@@ -6,9 +6,10 @@ use gpui::{
     px, relative, white,
 };
 
-use super::{Explorer, WINDOW_RADIUS};
+use super::{Explorer, WINDOW_RADIUS, human_size};
 use crate::{
-    app::{Menu, Modal, commands},
+    app::{Menu, Modal, Properties, commands},
+    properties::{self, ItemKind},
     backend::Item,
     icons::Icon,
     theme::{Theme, alpha},
@@ -204,6 +205,104 @@ impl Explorer {
         )
     }
 
+    pub(super) fn render_properties(&self, props: &Properties, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let s = self.lang.t();
+        let mut rows: Vec<(&'static str, String)> = Vec::new();
+
+        let title = match props.paths.as_slice() {
+            [path] => crate::ops::file_name(path),
+            paths => format!("{} {}", paths.len(), self.lang.items(paths.len())),
+        };
+        let location = props.paths.first().and_then(|path| path.parent()).map(|dir| dir.display().to_string());
+        let all_in_one_dir = props.paths.iter().all(|path| path.parent() == props.paths[0].parent());
+
+        let single = props.single.as_ref().and_then(|single| single.as_ref().ok());
+        let kind = match single.map(|single| single.kind) {
+            Some(ItemKind::Folder) => s.kind_folder,
+            Some(ItemKind::File) => s.kind_file,
+            Some(ItemKind::Symlink) => s.kind_link,
+            Some(ItemKind::Other) => s.kind_other,
+            None => s.kind_mixed,
+        };
+        rows.push((s.prop_kind, kind.to_owned()));
+        if let Some(target) = single.and_then(|single| single.link_target.as_ref()) {
+            rows.push((s.prop_link, target.display().to_string()));
+        }
+        if let Some(location) = location.filter(|_| all_in_one_dir) {
+            rows.push((s.prop_location, location));
+        }
+
+        let walks = single.is_none_or(|single| single.kind == ItemKind::Folder);
+        match &props.totals {
+            None => rows.push((s.col_size, s.calculating.to_owned())),
+            Some(totals) => {
+                let unreadable =
+                    if totals.unreadable > 0 { self.lang.unreadable(totals.unreadable) } else { String::new() };
+                let size = if totals.bytes < 1024 {
+                    human_size(totals.bytes).to_string()
+                } else {
+                    format!("{} ({} B)", human_size(totals.bytes), group(totals.bytes))
+                };
+                rows.push((s.col_size, format!("{size}{unreadable}")));
+                if walks {
+                    rows.push((s.prop_contents, self.lang.contents(totals.files, totals.folders)));
+                }
+            }
+        }
+        if let Some(single) = single {
+            if let Some(modified) = single.modified {
+                rows.push((s.col_modified, properties::local_time(modified)));
+            }
+            if let Some(accessed) = single.accessed {
+                rows.push((s.prop_accessed, properties::local_time(accessed)));
+            }
+            rows.push((
+                s.prop_permissions,
+                format!("{} ({:04o})", properties::permissions(single.mode), single.mode & 0o7777),
+            ));
+            rows.push((
+                s.prop_owner,
+                format!(
+                    "{}:{}",
+                    properties::account_name("/etc/passwd", single.uid),
+                    properties::account_name("/etc/group", single.gid)
+                ),
+            ));
+        }
+        let error = props.single.as_ref().and_then(|single| single.as_ref().err()).cloned();
+
+        let grid = div().flex().flex_col().gap_1p5().children(rows.into_iter().map(|(label, value)| {
+            div()
+                .flex()
+                .gap_3()
+                .child(div().w(px(120.)).flex_none().text_color(t.muted).child(label))
+                .child(div().flex_1().min_w_0().overflow_hidden().child(SharedString::from(value)))
+        }));
+
+        scrim("properties-scrim", self.framed, t, cx).child(
+            dialog("properties", t)
+                .w(px(460.))
+                .max_w(relative(0.9))
+                .p_5()
+                .gap_3()
+                .child(
+                    div().flex().items_center().gap_2().child(Icon::Info.el(18.).text_color(t.accent)).child(
+                        div().text_base().font_weight(FontWeight::SEMIBOLD).truncate().child(SharedString::from(title)),
+                    ),
+                )
+                .when_some(error, |d, error| d.child(div().text_color(t.error).child(SharedString::from(error))))
+                .child(grid)
+                .child(
+                    div().pt_2().flex().justify_end().child(button("close-properties", s.close, t).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.modal = Modal::None;
+                            cx.notify();
+                        }),
+                    )),
+                ),
+        )
+    }
+
     pub(super) fn render_palette(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let s = self.lang.t();
         let Modal::Palette(palette) = &self.modal else { unreachable!("solo se pinta con la paleta abierta") };
@@ -283,5 +382,30 @@ impl Explorer {
                         .children(rows),
                 ),
         )
+    }
+}
+
+/// `1234567` → `1 234 567` (espacio fino, como recomienda el SI): los bytes exactos se leen
+/// mejor agrupados, y así no se confunde con el punto decimal de `1.5 KB` en ningún idioma.
+fn group(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('\u{202F}');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn groups_thousands() {
+        assert_eq!(super::group(0), "0");
+        assert_eq!(super::group(999), "999");
+        assert_eq!(super::group(1000), "1\u{202F}000");
+        assert_eq!(super::group(1234567), "1\u{202F}234\u{202F}567");
     }
 }

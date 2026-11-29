@@ -27,6 +27,26 @@ use crate::{
 
 pub const FILE_NAME: &str = "keymap";
 
+/// Línea del fichero que se descarta. Se redacta en el idioma de la interfaz con
+/// [`Lang::keymap_line_error`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineError {
+    MissingEquals { line: usize, text: String },
+    UnknownCommand { line: usize, id: String },
+    InvalidShortcut { line: usize, keys: Vec<String> },
+}
+
+#[cfg(test)]
+impl LineError {
+    pub fn line(&self) -> usize {
+        match self {
+            Self::MissingEquals { line, .. } | Self::UnknownCommand { line, .. } | Self::InvalidShortcut { line, .. } => {
+                *line
+            }
+        }
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct Bindings {
     /// id de comando → atajos del usuario (posiblemente vacío: sin atajo).
@@ -34,8 +54,8 @@ pub struct Bindings {
 }
 
 impl Bindings {
-    /// Interpreta el fichero. Devuelve lo válido y un mensaje por cada línea descartada.
-    pub fn parse(text: &str) -> (Self, Vec<String>) {
+    /// Interpreta el fichero. Devuelve lo válido y un error por cada línea descartada.
+    pub fn parse(text: &str) -> (Self, Vec<LineError>) {
         let mut bindings = Self::default();
         let mut errors = Vec::new();
         for (number, raw) in text.lines().enumerate() {
@@ -45,12 +65,12 @@ impl Bindings {
             }
             let number = number + 1;
             let Some((id, keys)) = line.split_once('=') else {
-                errors.push(format!("{number}: falta '=' en «{line}»"));
+                errors.push(LineError::MissingEquals { line: number, text: line.to_owned() });
                 continue;
             };
             let id = id.trim();
             let Some(command) = COMMANDS.iter().find(|c| c.id == id) else {
-                errors.push(format!("{number}: comando desconocido «{id}»"));
+                errors.push(LineError::UnknownCommand { line: number, id: id.to_owned() });
                 continue;
             };
             let keys: Vec<String> =
@@ -60,7 +80,10 @@ impl Bindings {
                 .filter(|spec| [Platform::Linux, Platform::Mac].iter().all(|p| Chord::parse(spec, *p).is_none()))
                 .collect();
             if !invalid.is_empty() {
-                errors.push(format!("{number}: atajo no válido {invalid:?}"));
+                errors.push(LineError::InvalidShortcut {
+                    line: number,
+                    keys: invalid.into_iter().cloned().collect(),
+                });
                 continue;
             }
             bindings.overrides.insert(command.id, keys);
@@ -150,7 +173,7 @@ mod tests {
              sin igual\n",
         );
         assert_eq!(errors.len(), 3, "{errors:?}");
-        assert!(errors[0].starts_with("4:") && errors[1].starts_with("5:") && errors[2].starts_with("6:"));
+        assert_eq!(errors.iter().map(LineError::line).collect::<Vec<_>>(), [4, 5, 6]);
         let trash = super::super::commands::find("file.trash");
         assert_eq!(b.keys(trash), ["mod-t"]);
         assert_eq!(b.label_on(trash, Lang::En, Linux), "Ctrl+T");

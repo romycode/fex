@@ -14,7 +14,7 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, MouseButton, MouseDownEvent, Render, Role,
+    AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, MouseButton, MouseDownEvent, NavigationDirection, Render, Role,
     SharedString, Stateful, Window, div, prelude::*, px,
 };
 
@@ -166,6 +166,7 @@ impl Render for Explorer {
             Modal::ConfirmDelete(paths) => Some(self.render_confirm(paths, &t, cx).into_any_element()),
             Modal::Errors(errors) => Some(self.render_errors(errors, &t, cx).into_any_element()),
             Modal::Palette(_) => Some(self.render_palette(&t, cx).into_any_element()),
+            Modal::Properties(props) => Some(self.render_properties(props, &t, cx).into_any_element()),
             Modal::Connection(form) => Some(self.render_connection(form, &t, cx).into_any_element()),
             _ => None,
         };
@@ -174,6 +175,15 @@ impl Render for Explorer {
             .key_context("Explorer")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
+            // Botones laterales del ratón: Atrás y Adelante.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _: &MouseDownEvent, _, cx| commands::run(this, commands::find("nav.back"), cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _: &MouseDownEvent, _, cx| commands::run(this, commands::find("nav.forward"), cx)),
+            )
             .relative()
             .size_full()
             .flex()

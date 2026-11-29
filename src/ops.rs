@@ -418,6 +418,20 @@ pub fn mkdir(dir: &Path, base: &str) -> Result<OsString, NameError> {
     fs::create_dir(dir.join(&name)).map(|_| name.into()).map_err(NameError::Io)
 }
 
+/// Crea un fichero vacío con un nombre libre a partir de `base` ("Nuevo archivo",
+/// "Nuevo archivo (2)"…). `create_new`: nunca pisa uno que aparezca entretanto.
+pub fn mkfile(dir: &Path, base: &str) -> Result<OsString, NameError> {
+    loop {
+        // Como carpeta: el nombre base no tiene extensión que respetar.
+        let name = unique_name(dir, base, true, None);
+        match fs::OpenOptions::new().write(true).create_new(true).open(dir.join(&name)) {
+            Ok(_) => return Ok(name.into()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(NameError::Io(error)),
+        }
+    }
+}
+
 // ------------------------------------------------------------ portapapeles ---
 
 /// Interpreta el texto del portapapeles como lista de ficheros:
@@ -550,7 +564,7 @@ mod tests {
         let t = Tmp::new();
         let src = t.file("a/n.txt", "nuevo");
         t.file("b/n.txt", "viejo");
-        let r = paste(&[src.clone()], &t.0.join("b"), Op::Move, "copia");
+        let r = paste(std::slice::from_ref(&src), &t.0.join("b"), Op::Move, "copia");
         assert_eq!(r.created, ["n (2).txt"]);
         assert!(!src.exists());
         assert_eq!(fs::read_to_string(t.0.join("b/n.txt")).unwrap(), "viejo");
@@ -568,6 +582,9 @@ mod tests {
         assert!(t.0.join("c").exists());
         assert_eq!(mkdir(&t.0, "Nueva carpeta").unwrap(), "Nueva carpeta");
         assert_eq!(mkdir(&t.0, "Nueva carpeta").unwrap(), "Nueva carpeta (2)");
+        assert_eq!(mkfile(&t.0, "Nuevo archivo").unwrap(), "Nuevo archivo");
+        assert_eq!(mkfile(&t.0, "Nuevo archivo").unwrap(), "Nuevo archivo (2)");
+        assert_eq!(fs::metadata(t.0.join("Nuevo archivo (2)")).unwrap().len(), 0);
     }
 
     #[test]
@@ -649,7 +666,7 @@ mod tests {
         fs::write(&source, "data").unwrap();
         let report = paste(&[source], &t.0.join("target"), Op::Copy, "copy");
         assert!(report.errors.is_empty());
-        assert_eq!(report.created, [name.clone()]);
+        assert_eq!(report.created, std::slice::from_ref(&name));
         assert_eq!(fs::read_to_string(t.0.join("target").join(name)).unwrap(), "data");
     }
 
@@ -658,7 +675,7 @@ mod tests {
         let t = Tmp::new();
         let source = t.file("source/item", "original");
         let destination = t.0.join("not-yet-created");
-        let report = paste(&[source.clone()], &destination, Op::Move, "copy");
+        let report = paste(std::slice::from_ref(&source), &destination, Op::Move, "copy");
         assert_eq!(report.done, 0);
         assert!(source.exists());
         let retry = report.retry.unwrap();
@@ -726,7 +743,7 @@ mod tests {
         let source = source_dir.path().join("tree");
         fs::create_dir(&source).unwrap();
         fs::write(source.join("data"), "cross-device data").unwrap();
-        let report = paste(&[source.clone()], destination_dir.path(), Op::Move, "copy");
+        let report = paste(std::slice::from_ref(&source), destination_dir.path(), Op::Move, "copy");
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(fs::read_to_string(destination_dir.path().join("tree/data")).unwrap(), "cross-device data");
         assert!(!source.exists());
@@ -737,7 +754,7 @@ mod tests {
         let t = Tmp::new();
         let a = t.file("con espacio.txt", "");
         let uri = format!("file://{}", a.display().to_string().replace(' ', "%20"));
-        assert_eq!(parse_clipboard(&uri).unwrap().0, [a.clone()]);
+        assert_eq!(parse_clipboard(&uri).unwrap().0, std::slice::from_ref(&a));
         let gnome = format!("x-special/nautilus-clipboard\ncut\n{uri}\n");
         assert_eq!(parse_clipboard(&gnome).unwrap().1, Op::Move);
         assert_eq!(parse_clipboard(&a.display().to_string()).unwrap().1, Op::Copy);

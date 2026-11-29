@@ -151,9 +151,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fex-pins-test-{}", std::process::id()));
         let file = dir.join("pins");
         let odd = PathBuf::from(OsString::from_vec(b"/fex/new\nline\xff".to_vec()));
-        assert_eq!(update_pins(&file, &odd, true).unwrap(), [odd.clone()]);
-        assert_eq!(update_pins(&file, &odd, true).unwrap(), [odd.clone()]);
-        assert_eq!(read_pins(&file).unwrap(), [odd.clone()]);
+        assert_eq!(update_pins(&file, &odd, true).unwrap(), std::slice::from_ref(&odd));
+        assert_eq!(update_pins(&file, &odd, true).unwrap(), std::slice::from_ref(&odd));
+        assert_eq!(read_pins(&file).unwrap(), std::slice::from_ref(&odd));
         assert!(update_pins(&file, &odd, false).unwrap().is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
