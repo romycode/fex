@@ -105,6 +105,11 @@ pub struct Search {
     pub running: bool,
     /// Se llegó al tope de resultados.
     pub truncated: bool,
+    /// Nombres bajo `root` en memoria; se llena al abrir la búsqueda. `None` en macOS mientras
+    /// Spotlight sirva.
+    pub index: Option<std::sync::Arc<crate::search::Index>>,
+    /// macOS: Spotlight no sirve para esta carpeta (volumen sin indexar).
+    pub no_spotlight: bool,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     _task: Option<Task<()>>,
 }
@@ -112,6 +117,9 @@ pub struct Search {
 impl Drop for Search {
     fn drop(&mut self) {
         self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(index) = &self.index {
+            index.cancel();
+        }
     }
 }
 

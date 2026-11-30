@@ -20,6 +20,16 @@ use super::TrashView;
 use super::{Explorer, Find, Modal, Properties, Search, jobs::Notice};
 use crate::{backend::Item, find, input::LineInput, launch, properties};
 
+enum SearchMessage {
+    Batch(Vec<crate::search::Hit>),
+    /// Se descartan los resultados recibidos (el índice se desbordó y se recorre el disco).
+    Reset,
+    Done,
+    /// macOS: Spotlight no indexa esta carpeta.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NoSpotlight,
+}
+
 impl Explorer {
     /// Ejecuta `work` en un hilo propio (puede esperar a otro proceso) y avisa si falla.
     fn launch(&mut self, work: impl FnOnce() -> io::Result<()> + Send + 'static, cx: &mut Context<Self>) {
@@ -159,9 +169,11 @@ impl Explorer {
 
     // ------------------------------------------------------- buscar dentro ----
 
-    /// Abre la búsqueda recursiva en la carpeta actual.
+    /// Abre la búsqueda recursiva en la carpeta actual. El índice en memoria empieza a llenarse
+    /// ya, mientras se escribe (en macOS, solo si Spotlight no sirve).
     pub fn start_search(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
+        let index = (!cfg!(target_os = "macos")).then(|| crate::search::Index::build(self.cwd.clone(), self.show_hidden));
         self.modal = Modal::Search(Search {
             input: LineInput::new(String::new(), 0),
             root: self.cwd.clone(),
@@ -169,13 +181,16 @@ impl Explorer {
             selected: 0,
             running: false,
             truncated: false,
+            index,
+            no_spotlight: false,
             cancel: Arc::new(AtomicBool::new(false)),
             _task: None,
         });
         cx.notify();
     }
 
-    /// Lo escrito cambió: corta la búsqueda anterior y lanza otra tras una pausa corta.
+    /// Lo escrito cambió: corta la consulta anterior y lanza otra. Con índice, cada tecla solo
+    /// filtra memoria; sin él (o desbordado) se recorre el disco tras una pausa corta.
     pub(super) fn search_changed(&mut self, cx: &mut Context<Self>) {
         let show_hidden = self.show_hidden;
         let Modal::Search(state) = &mut self.modal else { return };
@@ -192,22 +207,42 @@ impl Explorer {
             return;
         }
         let root = state.root.clone();
+        let index = state.index.clone();
+        let use_spotlight = cfg!(target_os = "macos") && !state.no_spotlight;
+        // Recorrer el disco por cada tecla es caro: se espera a que se deje de escribir.
+        let pause = index.as_ref().is_none_or(|index| index.overflowed()) && !use_spotlight;
         state._task = Some(cx.spawn(async move |this, cx| {
-            // Mientras se escribe no merece la pena recorrer nada.
-            cx.background_executor().timer(Duration::from_millis(150)).await;
-            if cancel.load(Ordering::Relaxed) {
-                return;
+            if pause {
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
             }
             let (tx, mut rx) = futures::channel::mpsc::unbounded();
             {
                 let cancel = cancel.clone();
                 // Hilo propio: recorrer un disco entero no debe ocupar los hilos de listado.
                 std::thread::spawn(move || {
-                    let complete = crate::search::search(&root, &query, show_hidden, &cancel, |batch| {
-                        tx.unbounded_send(Some(batch)).is_ok()
-                    });
-                    let _ = tx.unbounded_send(None);
-                    complete
+                    let send = |batch| tx.unbounded_send(SearchMessage::Batch(batch)).is_ok();
+                    #[cfg(target_os = "macos")]
+                    if use_spotlight {
+                        if crate::search::spotlight(&root, &query, show_hidden, &cancel, send).is_some() {
+                            let _ = tx.unbounded_send(SearchMessage::Done);
+                            return;
+                        }
+                        let _ = tx.unbounded_send(SearchMessage::NoSpotlight);
+                        return;
+                    }
+                    let _ = use_spotlight;
+                    let indexed = index.map(|index| index.query(&query, &cancel, send));
+                    if matches!(indexed, None | Some(crate::search::Outcome::Overflow)) {
+                        // Sin índice o demasiado grande: al disco, desde cero.
+                        let _ = tx.unbounded_send(SearchMessage::Reset);
+                        crate::search::search(&root, &query, show_hidden, &cancel, |batch| {
+                            tx.unbounded_send(SearchMessage::Batch(batch)).is_ok()
+                        });
+                    }
+                    let _ = tx.unbounded_send(SearchMessage::Done);
                 });
             }
             while let Some(message) = futures::StreamExt::next(&mut rx).await {
@@ -218,10 +253,18 @@ impl Explorer {
                             return false;
                         }
                         match message {
-                            Some(batch) => state.hits.extend(batch),
-                            None => {
+                            SearchMessage::Batch(batch) => state.hits.extend(batch),
+                            SearchMessage::Reset => state.hits.clear(),
+                            SearchMessage::Done => {
                                 state.running = false;
                                 state.truncated = state.hits.len() >= crate::search::MAX_RESULTS;
+                            }
+                            SearchMessage::NoSpotlight => {
+                                // Volumen sin Spotlight: índice propio y se repite la consulta.
+                                state.no_spotlight = true;
+                                state.index = Some(crate::search::Index::build(state.root.clone(), show_hidden));
+                                this.search_changed(cx);
+                                return false;
                             }
                         }
                         cx.notify();
