@@ -1,16 +1,13 @@
 //! Entrada de texto del sistema (IME, composición de caracteres) para los campos de una línea:
 //! renombrar, ruta, paleta, buscar en la carpeta y buscar en subcarpetas.
 //!
-//! El campo activo registra un `ElementInputHandler` al pintarse ([`ime_anchor`]); el sistema
+//! El campo activo registra un `ElementInputHandler` al pintarse (`view::text_field`); el sistema
 //! escribe a través de estos métodos. Las teclas que ya trata `on_key` paran la propagación
 //! para que el sistema no las escriba dos veces.
 
 use std::ops::Range;
 
-use gpui::{
-    Bounds, Context, ElementInputHandler, EntityInputHandler, FocusHandle, IntoElement, Pixels, Point, Styled, UTF16Selection,
-    Window, canvas,
-};
+use gpui::{Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window};
 
 use super::{Explorer, LocationInput, Modal};
 use crate::input::LineInput;
@@ -104,34 +101,23 @@ impl EntityInputHandler for Explorer {
         }
     }
 
-    /// Sin medir el texto: la ventana de candidatos se coloca bajo el campo.
+    /// La ventana de candidatos se coloca bajo el texto en composición.
     fn bounds_for_range(
         &mut self,
-        _: Range<usize>,
+        range_utf16: Range<usize>,
         element_bounds: Bounds<Pixels>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        Some(element_bounds)
+        let input = self.text_input_ref()?;
+        let range = input.range_from_utf16(&range_utf16);
+        let Some(layout) = &self.field else { return Some(element_bounds) };
+        let (start, end) = (layout.x_for_index(range.start), layout.x_for_index(range.end));
+        Some(Bounds::from_corners(gpui::point(start, layout.bounds.top()), gpui::point(end, layout.bounds.bottom())))
     }
 
-    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        None
+    fn character_index_for_point(&mut self, point: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        let index = self.field.as_ref()?.index_for_x(point.x);
+        Some(self.text_input_ref()?.byte_to_utf16(index))
     }
-}
-
-/// Elemento invisible que ocupa el campo y registra la entrada de texto del sistema.
-/// El padre debe ser `relative()`.
-pub fn ime_anchor(focus: FocusHandle, cx: &mut Context<Explorer>) -> impl IntoElement {
-    let entity = cx.entity();
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, cx| {
-            window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
 }

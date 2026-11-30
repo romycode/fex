@@ -20,6 +20,8 @@ impl Explorer {
                 Job::Op(op) => self.lang.busy(op, n),
                 Job::Undo(_) => s.undoing.to_string(),
                 Job::Redo(_) => s.redoing.to_string(),
+                Job::Compress => s.compressing.to_string(),
+                Job::Extract => s.extracting.to_string(),
                 Job::Download => format!("{} · {n} {}", s.downloading, s.items),
                 Job::NewFolder => format!("{}…", s.new_folder),
                 Job::Rename => format!("{}…", s.rename),
@@ -92,14 +94,24 @@ impl Explorer {
                 .text_color(t.error)
                 .child(Icon::Alert.el(12.).text_color(t.error))
                 .child(div().truncate().child(SharedString::from(msg.clone()))),
-            None => base.child(SharedString::from(match (self.loading, self.status_count) {
-                (true, _) => s.loading.to_string(),
-                (false, Some((n, ms))) if self.selection.marked_len() > 1 => {
-                    format!("{n} {} · {} {} · {ms:.1} ms", s.items, self.selection.marked_len(), s.selected)
-                }
-                (false, Some((n, ms))) => format!("{n} {} · {ms:.1} ms", s.items),
-                (false, None) => String::new(),
-            })),
+            None => {
+                let free = self
+                    .free_space
+                    .filter(|_| self.source.is_local())
+                    .map(|(free, _)| format!(" · {}", self.lang.free(&human_size(free))))
+                    .unwrap_or_default();
+                base.child(SharedString::from(match (self.loading, self.status_count) {
+                    (true, _) => s.loading.to_string(),
+                    (false, Some((n, ms))) if self.selection.marked_len() > 1 => format!(
+                        "{n} {} · {} {}{free} · {ms:.1} ms",
+                        self.lang.items(n),
+                        self.selection.marked_len(),
+                        s.selected
+                    ),
+                    (false, Some((n, ms))) => format!("{n} {}{free} · {ms:.1} ms", self.lang.items(n)),
+                    (false, None) => String::new(),
+                }))
+            }
         }
     }
 

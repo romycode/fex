@@ -156,6 +156,8 @@ pub struct Conflict {
     pub taken: Vec<(PathBuf, PathBuf)>,
     pub dest: PathBuf,
     pub op: Op,
+    /// Algún conflicto es carpeta contra carpeta: se ofrece fusionar.
+    pub folders: bool,
 }
 
 /// Lo que captura el teclado. Solo puede haber uno a la vez: el tipo impide estados imposibles
@@ -213,6 +215,8 @@ pub struct Explorer {
     /// Sube con cada carga: los resultados de cargas anteriores se descartan.
     generation: u64,
     pub status_count: Option<(usize, f64)>,
+    /// Espacio (libre, total) del disco de la carpeta actual. Solo en local.
+    pub free_space: Option<(u64, u64)>,
 
     /// Atrás / Adelante.
     pub history: crate::history::History<Location>,
@@ -223,6 +227,10 @@ pub struct Explorer {
     /// Ventana con bordes redondeados (no maximizada ni a pantalla completa). Lo fija `render`.
     pub framed: bool,
     pub menu: Option<Menu>,
+    /// Maquetación del campo de texto activo (ratón e IME).
+    pub field: Option<view::text_field::FieldLayout>,
+    /// Arrastrando en el campo de texto: dónde empezó la selección.
+    pub field_drag: Option<usize>,
     /// El comando en curso se lanzó desde el menú de una zona vacía (ver [`commands::run`]).
     background_action: bool,
     pub clip: Option<Clip>,
@@ -325,11 +333,14 @@ impl Explorer {
             error: None,
             generation: 0,
             status_count: None,
+            free_space: None,
             history: Default::default(),
             selection: Selection::default(),
             modal: Modal::None,
             framed: false,
             menu: None,
+            field: None,
+            field_drag: None,
             background_action: false,
             clip: None,
             pending_rename: None,

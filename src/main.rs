@@ -11,6 +11,7 @@
 //! son dominio puro (sin GPUI) y se testean por separado.
 
 mod app;
+mod archive;
 mod backend;
 mod config;
 mod find;

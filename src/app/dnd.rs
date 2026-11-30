@@ -92,6 +92,12 @@ pub fn drop_op(items: &[Item], dest: &Location, modifiers: &Modifiers) -> Op {
 impl Explorer {
     /// Valor de arrastre para la fila `ix`: toda la selección si la fila está seleccionada.
     pub(super) fn dragged_for(&self, ix: usize, selected: Option<&DraggedItems>, theme: Theme) -> Option<DraggedItems> {
+        // Arrastrar dentro del campo de renombrar selecciona texto, no mueve la fila.
+        if let super::Modal::Rename(rename) = &self.modal
+            && self.entries.get(ix).is_some_and(|entry| entry.name == rename.original)
+        {
+            return None;
+        }
         if let Some(selected) = selected
             && self.selection.is_selected(ix, &self.entries.get(ix)?.name)
         {

@@ -25,6 +25,8 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
 - **Papelera** en la barra lateral: lista lo que hay (nombre, carpeta de origen, cuándo), restaura sin sobrescribir y vacía con doble confirmación. En macOS abre `~/.Trash`.
 - **Expulsar discos** con el botón de los discos extraíbles (USB, tarjetas o montados por el escritorio en `/media` y `/run/media`; los internos no lo muestran). Prueba `gio mount -e`, después `udisksctl`, `fusermount -u` si es FUSE y `umount`; `diskutil eject` en macOS. Cada intento tiene tiempo límite (60 s para `gio`, que puede pedir permiso; 20 s el resto). No expulsa con una operación de archivos en curso, y si estás dentro del disco vuelve antes a la carpeta personal. Nunca fuerza: con ficheros abiertos falla y lo dice.
 - **Copiar ruta** (`Ctrl+Alt+C`) de la selección, o de la carpeta actual desde el menú de una zona vacía.
+- **Campos de texto con ratón**: clic coloca el cursor, arrastrar selecciona, doble clic toma la palabra, triple clic todo y `Shift`+clic amplía. Con IME, lo que se compone va subrayado y los candidatos salen bajo el texto. Los textos largos se desplazan para que el cursor siempre se vea.
+- **Espacio libre** del disco actual en la barra de estado; se actualiza tras cada operación.
 - Tema claro y oscuro. En modo Auto sigue la apariencia del sistema y cambia en caliente. Se puede forzar con `--light`/`--dark` o con el botón.
 - Barra lateral con los directorios habituales del usuario y migas de pan clicables.
 - **Carpetas fijadas** en la barra lateral. Fija la carpeta actual con el botón de la chincheta o con `Ctrl+D`. Los accesos se guardan entre sesiones.
@@ -33,7 +35,7 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
 - **Refresco automático** con `notify`, debounce de 150 ms y como mucho ~2,5 refrescos/s. Conserva selección y scroll. Si borran el directorio actual, sube al primer ancestro que exista.
 - **Operaciones de ficheros**, todas en background y sin bloquear la UI:
   - copiar, cortar y pegar, también en recursivo. Los symlinks se copian como symlinks. Entre sistemas de ficheros distintos, mover = copiar + borrar.
-  - si un nombre ya existe en el destino pregunta: **reemplazar** (lo existente va a la papelera; deshacer lo restaura), **omitir** o **mantener ambos** (renombra a `x (2).txt`). En S3 siempre renombra.
+  - si un nombre ya existe en el destino pregunta: **reemplazar** (lo existente va a la papelera; deshacer lo restaura), **omitir**, **mantener ambos** (renombra a `x (2).txt`) o, si es carpeta sobre carpeta, **fusionar**: combina los contenidos y los archivos repetidos se reemplazan (lo anterior a la papelera). Al mover, la carpeta de origen se quita solo si queda vacía. Deshacer lo devuelve todo. En S3 siempre renombra.
   - copia a un directorio temporal y publica el resultado completo mediante un renombrado exclusivo. Los nombres ocupados generan otro nombre, incluso con copias concurrentes.
   - conserva nombres no UTF-8, permisos, fecha de modificación y atributos extendidos de archivos y directorios.
   - al mover entre discos comprueba el origen antes de eliminarlo. Si el borrado falla, informa de la copia completa y de la ruta del origen.
@@ -44,6 +46,7 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
   - borrado permanente con confirmación. No sigue symlinks.
   - renombrado en línea: selecciona el nombre sin extensión, como Nautilus.
   - nueva carpeta y nuevo archivo vacío (`Ctrl+Alt+N`), que entran directamente en modo renombrar.
+  - **comprimir** la selección en zip (`x.zip`, o `Archivo.zip` si son varios) y **extraer aquí** un `.zip` (menú contextual o paleta). Conserva permisos, fechas y symlinks. El zip se escribe en un temporal y lo extraído en una carpeta temporal, y se publican enteros con otro nombre si el suyo está ocupado. Si el zip tiene una sola carpeta raíz se extrae tal cual. Rechaza entradas que salen del destino (`../`), quita setuid/setgid y crea los symlinks al final. Zips cifrados no.
   - duplicar (`Ctrl+Shift+D`): copia la selección en la misma carpeta, como `x (copia).txt`.
 - **Portapapeles del sistema**: al copiar deja las rutas como texto. Al pegar acepta rutas y URI `file://`, entradas de Nautilus/GNOME en Linux y archivos copiados desde Finder en macOS.
 - **Deshacer (Ctrl+Z)** y **rehacer** (`Ctrl+Shift+Z` / `Ctrl+Y`), con una pila de 50 pasos. Rehacer cubre copiar, mover, renombrar y papelera; cualquier acción nueva vacía la pila de rehacer. Comprueba la identidad y los metadatos del árbol afectado antes de revertir copiar, mover, renombrar y crear carpetas:
@@ -325,10 +328,8 @@ Lee el endpoint, las claves y la CA de `~/.aws/emulator/9297/` (otro directorio 
 No incluye todavía:
 
 - iconos por MIME (ahora por extensión) y miniaturas
-- fusionar carpetas al reemplazar (reemplazar manda la carpeta existente entera a la papelera)
 - rehacer de carpetas y archivos nuevos, de pegar reemplazando y de S3
 - copiar entre conexiones S3 distintas
-- selección con ratón en los campos de texto. El IME funciona, pero el texto en composición no se subraya y la ventana de candidatos sale bajo el campo, no bajo el cursor
 - búsqueda por contenido
 - pestañas
 

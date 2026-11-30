@@ -173,6 +173,20 @@ pub fn places() -> Vec<Place> {
     out
 }
 
+/// Espacio (disponible para el usuario, total) en bytes del sistema de ficheros de `path`.
+/// Disponible es `f_bavail`: excluye lo reservado para root, como `df`.
+pub fn free_space(path: &Path) -> io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: `statvfs` solo escribe en `stats`, que vive en esta pila.
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c_path.as_ptr(), &mut stats) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let block = stats.f_frsize as u64;
+    Ok((stats.f_bavail as u64 * block, stats.f_blocks as u64 * block))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +225,13 @@ mod tests {
         sort_entries(&mut entries, SortColumn::Size, true);
         assert_eq!(entries[0].name, "folder");
         assert_eq!(entries[1].name, "large");
+    }
+
+    #[test]
+    fn free_space_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let (free, total) = free_space(dir.path()).unwrap();
+        assert!(total > 0 && free <= total);
+        assert!(free_space(&dir.path().join("missing")).is_err());
     }
 }

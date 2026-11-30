@@ -7,6 +7,7 @@ mod overlays;
 mod sidebar;
 mod status;
 mod toolbar;
+pub mod text_field;
 
 use std::{
     path::Path,

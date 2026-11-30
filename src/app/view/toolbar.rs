@@ -55,9 +55,9 @@ impl Explorer {
     fn render_trail(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         if let Modal::Find(find) = &self.modal {
             let s = self.lang.t();
-            let (before, selected, after) = find.input.parts();
+            let text = super::text_field::TextField::new(cx.entity(), &find.input, t.text_selection, t.accent);
             let border = if find.missing { t.error } else { t.accent };
-            return div()
+            return super::text_field::mouse_handlers(div(), cx)
                 .flex_1()
                 .min_w_0()
                 .h(px(34.))
@@ -65,6 +65,7 @@ impl Explorer {
                 .flex()
                 .items_center()
                 .gap_2()
+                .cursor_text()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .rounded_md()
@@ -73,35 +74,22 @@ impl Explorer {
                 .bg(t.path_bg)
                 .child(Icon::Search.el(14.).text_color(t.muted))
                 .child(div().flex_none().text_color(t.muted).child(s.find_prompt))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .overflow_hidden()
-                        .child(SharedString::from(before.to_owned()))
-                        .child(div().bg(t.text_selection).child(SharedString::from(selected.to_owned())))
-                        .child(div().w(px(1.)).h(px(18.)).bg(t.accent))
-                        .child(SharedString::from(after.to_owned())),
-                )
+                .child(div().flex_1().min_w_0().child(text))
                 .child(
                     div()
                         .flex_none()
                         .text_xs()
                         .text_color(if find.missing { t.error } else { t.faint })
                         .child(if find.missing { s.no_match } else { s.find_hint }),
-                )
-                .relative()
-                .child(crate::app::ime::ime_anchor(self.focus.clone(), cx));
+                );
         }
         if let Modal::Location(location) = &self.modal {
             let (input, placeholder) = match location {
                 LocationInput::Local(input) => (input, None),
                 LocationInput::DownloadDestination(input, _) => (input, Some(self.lang.t().download_destination)),
             };
-            let (before, selected, after) = input.parts();
-            return div()
+            let text = super::text_field::TextField::new(cx.entity(), input, t.text_selection, t.accent);
+            return super::text_field::mouse_handlers(div(), cx)
                 .flex_1()
                 .min_w_0()
                 .h(px(34.))
@@ -114,13 +102,9 @@ impl Explorer {
                 .border_1()
                 .border_color(t.accent)
                 .bg(t.path_bg)
+                .cursor_text()
                 .when_some(placeholder, |d, label| d.child(div().flex_none().mr_2().text_color(t.muted).child(label)))
-                .child(SharedString::from(before.to_owned()))
-                .child(div().bg(t.text_selection).child(SharedString::from(selected.to_owned())))
-                .child(div().w(px(1.)).h(px(18.)).bg(t.accent))
-                .child(SharedString::from(after.to_owned()))
-                .relative()
-                .child(crate::app::ime::ime_anchor(self.focus.clone(), cx));
+                .child(div().flex_1().min_w_0().child(text));
         }
 
         let crumbs = self.crumbs();
