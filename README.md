@@ -167,7 +167,12 @@ La sección **Servidores** de la barra lateral lista tus servidores: los que añ
 - Si el servidor no admite TLS, pregunta antes de conectar sin cifrar, y lo recuerda para esa conexión.
 - Admite acceso anónimo.
 
-**Contraseñas** en el llavero del sistema (Secret Service/GNOME Keyring o KWallet en Linux, Llavero en macOS), nunca en ficheros. Si no hay llavero, se piden cada vez.
+**Contraseñas** en el llavero del sistema (Secret Service/GNOME Keyring o KWallet en Linux, Llavero en macOS), nunca en ficheros:
+
+- Cada una se guarda como `sftp://usuario@host:puerto` o `ftp://…`. Se ven y se borran con Seahorse, KWalletManager o Acceso a Llaveros.
+- **Recordar en el llavero** viene marcado en el diálogo de contraseña y en el formulario. Si lo desmarcas, la contraseña solo vale para esta sesión y se borra la que hubiera guardada.
+- Si cambias el host, el usuario o el puerto de un servidor, la contraseña guardada se mueve a la entrada nueva; la vieja se borra solo cuando la nueva está guardada.
+- Si no hay llavero, se pide cada vez.
 
 **Garantías:** nunca sobrescribe. SFTP crea los ficheros con `O_EXCL` y su `rename` no pisa. FTP no tiene creación exclusiva: se comprueba que el nombre está libre justo antes, y queda una ventana mínima si otro cliente escribe ese mismo nombre a la vez. Lo subido se escribe con un nombre temporal oculto (`.fex-upload-…`) y se publica al final, y lo descargado se monta en una carpeta temporal. Deshacer solo borra lo creado si sigue igual (tipo, tamaño y fecha).
 

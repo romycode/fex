@@ -139,6 +139,39 @@ impl Connection {
     }
 }
 
+/// Algo que hacer en el llavero del sistema.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeychainAction {
+    Write { url: String, user: String, secret: String },
+    /// Llevar lo guardado de `from` a `to`: cambiaron el host, el usuario o el puerto.
+    Move { from: String, to: String, user: String },
+    Delete { url: String },
+}
+
+/// Qué hacer en el llavero al guardar un servidor (`old` es como estaba; `None` si es nuevo).
+///
+/// - Sin «Recordar», o con acceso anónimo: se borra lo que hubiera guardado.
+/// - Con una contraseña escrita: se guarda en la entrada nueva (y se quita la vieja).
+/// - Sin escribirla, si la entrada cambió de dirección: se mueve, para no dejarla huérfana.
+pub fn keychain_plan(old: Option<&Connection>, new: &Connection, typed: Option<String>, remember: bool) -> Vec<KeychainAction> {
+    let new_url = new.keychain_url();
+    let old_url = old.map(Connection::keychain_url).filter(|url| *url != new_url);
+    let mut actions = Vec::new();
+    if !remember || new.auth == Auth::Anonymous {
+        actions.push(KeychainAction::Delete { url: new_url });
+        actions.extend(old_url.map(|url| KeychainAction::Delete { url }));
+        return actions;
+    }
+    match typed {
+        Some(secret) => {
+            actions.push(KeychainAction::Write { url: new_url, user: new.user(), secret });
+            actions.extend(old_url.map(|url| KeychainAction::Delete { url }));
+        }
+        None => actions.extend(old_url.map(|from| KeychainAction::Move { from, to: new_url, user: new.user() })),
+    }
+    actions
+}
+
 /// Lee el fichero de fex. Devuelve las conexiones válidas y un mensaje por error.
 pub fn parse(text: &str) -> (Vec<Connection>, Vec<String>) {
     let mut out: Vec<Connection> = Vec::new();
@@ -406,5 +439,52 @@ mod tests {
         assert!(hosts.iter().all(|h| h.from_ssh_config));
         // No se guardan en el fichero de fex.
         assert!(!serialize(&hosts).contains("[nas]"));
+    }
+
+    #[test]
+    fn keychain_plan_moves_writes_and_forgets() {
+        let mut old = Connection::new("nas", Protocol::Sftp);
+        old.host = "nas.local".into();
+        old.user = Some("ana".into());
+        old.auth = Auth::Password;
+        let old_url = old.keychain_url();
+
+        // Nada cambia en la dirección y no se escribe contraseña: nada que hacer.
+        assert_eq!(keychain_plan(Some(&old), &old, None, true), []);
+
+        // Cambia el host: lo guardado se mueve a la entrada nueva.
+        let mut moved = old.clone();
+        moved.host = "nas.lan".into();
+        assert_eq!(
+            keychain_plan(Some(&old), &moved, None, true),
+            [KeychainAction::Move { from: old_url.clone(), to: moved.keychain_url(), user: "ana".into() }]
+        );
+
+        // Con contraseña nueva: se escribe la nueva y se quita la vieja.
+        assert_eq!(
+            keychain_plan(Some(&old), &moved, Some("x".into()), true),
+            [
+                KeychainAction::Write { url: moved.keychain_url(), user: "ana".into(), secret: "x".into() },
+                KeychainAction::Delete { url: old_url.clone() },
+            ]
+        );
+
+        // Sin «Recordar»: se olvida todo, aunque se escriba una.
+        assert_eq!(
+            keychain_plan(Some(&old), &moved, Some("x".into()), false),
+            [KeychainAction::Delete { url: moved.keychain_url() }, KeychainAction::Delete { url: old_url.clone() }]
+        );
+
+        // Anónimo: no hay nada que guardar.
+        let mut anonymous = Connection::new("web", Protocol::Ftp);
+        anonymous.host = "ftp.example.com".into();
+        anonymous.auth = Auth::Anonymous;
+        assert_eq!(keychain_plan(None, &anonymous, Some("x".into()), true), [KeychainAction::Delete { url: anonymous.keychain_url() }]);
+
+        // Servidor nuevo con contraseña.
+        assert_eq!(
+            keychain_plan(None, &old, Some("s".into()), true),
+            [KeychainAction::Write { url: old_url, user: "ana".into(), secret: "s".into() }]
+        );
     }
 }

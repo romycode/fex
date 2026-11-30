@@ -12,7 +12,10 @@ use super::{Explorer, Modal, jobs::Notice, server_form::ServerForm};
 use crate::{
     backend::Location,
     input::LineInput,
-    remote::{self, Prompt, RemotePath, connection},
+    remote::{
+        self, Prompt, RemotePath,
+        connection::{self, KeychainAction},
+    },
 };
 
 /// Qué repetir cuando el usuario responde.
@@ -29,6 +32,8 @@ pub struct PasswordPrompt {
     pub input: LineInput,
     /// La anterior no valió.
     pub wrong: bool,
+    /// Guardarla en el llavero (si no, se usa en esta sesión y se olvida la que hubiera).
+    pub remember: bool,
     pub retry: Retry,
 }
 
@@ -117,7 +122,13 @@ impl Explorer {
     }
 
     fn ask_password(&mut self, connection: String, wrong: bool, retry: Retry, cx: &mut Context<Self>) {
-        self.modal = Modal::ServerPassword(PasswordPrompt { connection, input: LineInput::new(String::new(), 0), wrong, retry });
+        self.modal = Modal::ServerPassword(PasswordPrompt {
+            connection,
+            input: LineInput::new(String::new(), 0),
+            wrong,
+            remember: true,
+            retry,
+        });
         cx.notify();
     }
 
@@ -163,17 +174,13 @@ impl Explorer {
         }
         remote::set_secret(&prompt.connection, Some(secret.clone()));
         if let Some(server) = self.servers.iter().find(|s| s.name == prompt.connection) {
-            let write = cx.write_credentials(&server.keychain_url(), &server.user(), secret.as_bytes());
-            cx.spawn(async move |this, cx| {
-                if let Err(error) = write.await {
-                    this.update(cx, |this, cx| {
-                        let message = format!("{}: {error}", this.lang.t().keychain_failed);
-                        this.set_notice(Notice::Error(message), cx);
-                    })
-                    .ok();
-                }
-            })
-            .detach();
+            let url = server.keychain_url();
+            let action = if prompt.remember {
+                KeychainAction::Write { url, user: server.user(), secret }
+            } else {
+                KeychainAction::Delete { url }
+            };
+            self.run_keychain(vec![action], cx);
         }
         self.retry(prompt.retry, cx);
     }
@@ -230,18 +237,23 @@ impl Explorer {
                 return;
             }
         };
-        let name = server.name.clone();
+        let remember = form.remember;
+        let old = self.servers.iter().find(|s| Some(&s.name) == replaces.as_ref()).cloned();
+        let actions = connection::keychain_plan(old.as_ref(), &server, password.clone(), remember);
+        // En memoria la contraseña sigue a la conexión aunque cambie de nombre.
+        if let Some(old) = &old {
+            remote::rename_secret(&old.name, &server.name);
+        }
+        if let Some(password) = password {
+            remote::set_secret(&server.name, Some(password));
+        }
         match self.servers.iter_mut().find(|s| Some(&s.name) == replaces.as_ref()) {
             Some(existing) => *existing = server.clone(),
             None => self.servers.push(server.clone()),
         }
         self.modal = Modal::None;
         self.store_servers(cx);
-        if let Some(password) = password {
-            remote::set_secret(&name, Some(password.clone()));
-            let write = cx.write_credentials(&server.keychain_url(), &server.user(), password.as_bytes());
-            cx.background_spawn(async move { write.await.ok() }).detach();
-        }
+        self.run_keychain(actions, cx);
         cx.notify();
     }
 
@@ -261,6 +273,44 @@ impl Explorer {
             self.navigate(home, None, cx);
         }
         cx.notify();
+    }
+
+    /// Ejecuta en orden lo que hay que hacer en el llavero. Un fallo se avisa y no corta lo demás.
+    fn run_keychain(&mut self, actions: Vec<KeychainAction>, cx: &mut Context<Self>) {
+        if actions.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let mut failure = None;
+            for action in actions {
+                let result: gpui::Result<()> = match action {
+                    KeychainAction::Write { url, user, secret } => {
+                        cx.update(|cx| cx.write_credentials(&url, &user, secret.as_bytes())).await
+                    }
+                    KeychainAction::Delete { url } => cx.update(|cx| cx.delete_credentials(&url)).await,
+                    KeychainAction::Move { from, to, user } => match cx.update(|cx| cx.read_credentials(&from)).await {
+                        Ok(Some((_, secret))) => match cx.update(|cx| cx.write_credentials(&to, &user, &secret)).await {
+                            // La vieja solo se borra si la nueva quedó guardada.
+                            Ok(()) => cx.update(|cx| cx.delete_credentials(&from)).await,
+                            Err(error) => Err(error),
+                        },
+                        Ok(None) => Ok(()),
+                        Err(error) => Err(error),
+                    },
+                };
+                if let Err(error) = result {
+                    failure.get_or_insert(error);
+                }
+            }
+            if let Some(error) = failure {
+                this.update(cx, |this, cx| {
+                    let message = format!("{}: {error}", this.lang.t().keychain_failed);
+                    this.set_notice(Notice::Error(message), cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// Guarda en disco (en background) y avisa a la capa remota.

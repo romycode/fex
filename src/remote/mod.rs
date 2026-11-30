@@ -256,6 +256,19 @@ pub fn has_secret(connection: &str) -> bool {
     registry(|registry| registry.secrets.contains_key(connection))
 }
 
+/// La conexión cambió de nombre: la contraseña en memoria la acompaña.
+pub fn rename_secret(from: &str, to: &str) {
+    if from == to {
+        return;
+    }
+    registry(|registry| {
+        registry.idle.remove(from);
+        if let Some(secret) = registry.secrets.remove(from) {
+            registry.secrets.insert(to.to_owned(), secret);
+        }
+    });
+}
+
 /// Una sesión prestada. Vuelve a la reserva al soltarla, salvo que haya fallado la conexión.
 pub struct Session {
     name: String,
