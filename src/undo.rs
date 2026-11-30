@@ -16,6 +16,8 @@ pub enum UndoKind {
     NewFolder,
     NewFile,
     Trash,
+    Compress,
+    Extract,
 }
 
 #[derive(Clone, Debug)]

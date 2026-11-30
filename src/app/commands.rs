@@ -198,6 +198,17 @@ pub static COMMANDS: &[Command] = &[
         .icon(Icon::Copy)
         .keys(&["mod-shift-d"])
         .when(writable_with_targets),
+    cmd("file.compress", |s| s.compress, |e, cx| e.compress_selection(cx))
+        .icon(Icon::FileArchive)
+        .when(|e| e.source.is_local() && e.caps().write && e.can_start_job() && !e.target_paths().is_empty()),
+    cmd("file.extract", |s| s.extract, |e, cx| e.extract_selection(cx))
+        .icon(Icon::FileArchive)
+        .when(|e| {
+            e.source.is_local()
+                && e.caps().write
+                && e.can_start_job()
+                && e.cursor_entry().is_some_and(|entry| super::file_ops::is_zip(std::path::Path::new(&entry.name)))
+        }),
     cmd("file.copy_path", |s| s.copy_path, |e, cx| e.copy_path(cx))
         .icon(Icon::Link)
         .keys(&["mod-alt-c"])
@@ -264,6 +275,9 @@ pub static ITEM_MENU: &[MenuItem] = &[
     Cmd("file.paste"),
     Cmd("file.duplicate"),
     Cmd("file.copy_path"),
+    Separator,
+    Cmd("file.compress"),
+    Cmd("file.extract"),
     Separator,
     Single("file.rename"),
     Separator,

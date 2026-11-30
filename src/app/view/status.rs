@@ -20,6 +20,8 @@ impl Explorer {
                 Job::Op(op) => self.lang.busy(op, n),
                 Job::Undo(_) => s.undoing.to_string(),
                 Job::Redo(_) => s.redoing.to_string(),
+                Job::Compress => s.compressing.to_string(),
+                Job::Extract => s.extracting.to_string(),
                 Job::Download => format!("{} · {n} {}", s.downloading, s.items),
                 Job::NewFolder => format!("{}…", s.new_folder),
                 Job::Rename => format!("{}…", s.rename),

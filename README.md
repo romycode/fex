@@ -46,6 +46,7 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
   - borrado permanente con confirmación. No sigue symlinks.
   - renombrado en línea: selecciona el nombre sin extensión, como Nautilus.
   - nueva carpeta y nuevo archivo vacío (`Ctrl+Alt+N`), que entran directamente en modo renombrar.
+  - **comprimir** la selección en zip (`x.zip`, o `Archivo.zip` si son varios) y **extraer aquí** un `.zip` (menú contextual o paleta). Conserva permisos, fechas y symlinks. El zip se escribe en un temporal y lo extraído en una carpeta temporal, y se publican enteros con otro nombre si el suyo está ocupado. Si el zip tiene una sola carpeta raíz se extrae tal cual. Rechaza entradas que salen del destino (`../`), quita setuid/setgid y crea los symlinks al final. Zips cifrados no.
   - duplicar (`Ctrl+Shift+D`): copia la selección en la misma carpeta, como `x (copia).txt`.
 - **Portapapeles del sistema**: al copiar deja las rutas como texto. Al pegar acepta rutas y URI `file://`, entradas de Nautilus/GNOME en Linux y archivos copiados desde Finder en macOS.
 - **Deshacer (Ctrl+Z)** y **rehacer** (`Ctrl+Shift+Z` / `Ctrl+Y`), con una pila de 50 pasos. Rehacer cubre copiar, mover, renombrar y papelera; cualquier acción nueva vacía la pila de rehacer. Comprueba la identidad y los metadatos del árbol afectado antes de revertir copiar, mover, renombrar y crear carpetas:

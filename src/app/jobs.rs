@@ -24,6 +24,8 @@ pub enum Job {
     Undo(UndoKind),
     Redo(UndoKind),
     Download,
+    Compress,
+    Extract,
     /// Fuera de local, crear carpeta y renombrar también van en background.
     NewFolder,
     Rename,
@@ -202,6 +204,8 @@ impl Explorer {
                 Job::Op(op) => self.lang.done(op, report.done),
                 Job::Undo(_) => self.lang.t().undo.into(),
                 Job::Redo(_) => self.lang.t().redo.into(),
+                Job::Compress => self.lang.t().compress.into(),
+                Job::Extract => self.lang.t().extract.into(),
                 Job::Download => format!("{} {}", report.done, self.lang.t().downloaded),
                 Job::NewFolder => self.lang.t().new_folder.into(),
                 Job::Rename => self.lang.t().rename.into(),
@@ -214,6 +218,8 @@ impl Explorer {
             (true, Job::Op(op)) => Some(Notice::Done(op, report.done)),
             (true, Job::Undo(k)) => Some(Notice::Undone(k)),
             (true, Job::Redo(k)) => Some(Notice::Redone(k)),
+            (true, Job::Compress) => Some(Notice::Info(self.lang.t().compressed)),
+            (true, Job::Extract) => Some(Notice::Info(self.lang.t().extracted)),
             (true, Job::Download) => Some(Notice::Downloaded(report.done)),
             (true, Job::NewFolder | Job::Rename) => None,
         };

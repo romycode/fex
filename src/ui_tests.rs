@@ -704,3 +704,50 @@ fn mouse_selects_text_in_fields_and_free_space_is_shown() {
 fn at_point(x: gpui::Pixels) -> gpui::Point<gpui::Pixels> {
     gpui::point(x + px(0.5), px(0.))
 }
+
+#[test]
+fn compress_extract_and_undo_from_the_app() {
+    let _config = crate::config::test_lock();
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().to_path_buf();
+    std::fs::create_dir(dir.join("docs")).unwrap();
+    std::fs::write(dir.join("docs/a.txt"), "a").unwrap();
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, dir.clone());
+    app.run_until_parked();
+
+    // Comprimir la carpeta seleccionada desde el registro de comandos.
+    handle.update(&mut app, |explorer, _, cx| {
+        explorer.selection.cursor = explorer.entries.iter().position(|e| e.name == "docs").unwrap();
+        crate::app::commands::run(explorer, crate::app::commands::find("file.compress"), cx);
+    }).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(dir.join("docs.zip").exists());
+    handle.update(&mut app, |explorer, _, _| {
+        assert_eq!(explorer.target_paths(), [dir.join("docs.zip")], "el zip queda seleccionado");
+    }).unwrap();
+
+    // Extraer: "docs" está ocupado, así que sale "docs (2)".
+    handle.update(&mut app, |explorer, _, cx| {
+        let extract = crate::app::commands::find("file.extract");
+        assert!((extract.when)(explorer));
+        crate::app::commands::run(explorer, extract, cx);
+    }).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert_eq!(std::fs::read_to_string(dir.join("docs (2)/a.txt")).unwrap(), "a");
+
+    // Deshacer extraer y comprimir; rehacer vuelve a traer el zip de la papelera.
+    handle.update(&mut app, |explorer, _, cx| explorer.undo_last(cx)).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(!dir.join("docs (2)").exists());
+    handle.update(&mut app, |explorer, _, cx| explorer.undo_last(cx)).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(!dir.join("docs.zip").exists());
+    handle.update(&mut app, |explorer, _, cx| explorer.redo_last(cx)).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(dir.join("docs.zip").exists());
+}

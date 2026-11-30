@@ -359,6 +359,53 @@ impl Explorer {
         }
     }
 
+    /// Comprime la selección en un zip en la carpeta actual. Se deshace mandándolo a la papelera.
+    pub fn compress_selection(&mut self, cx: &mut Context<Self>) {
+        let paths = self.target_paths();
+        if paths.is_empty() || !self.source.is_local() {
+            return;
+        }
+        let (dest, label, progress) = (self.cwd.clone(), self.lang.t().archive_name, self.jobs.progress.clone());
+        let n = paths.len();
+        self.run_job(
+            Job::Compress,
+            n,
+            async move { crate::archive::compress(&paths, &dest, label, Some(&progress)) },
+            |report| created_undo(report, crate::undo::UndoKind::Compress),
+            cx,
+        );
+    }
+
+    /// Extrae los zip seleccionados aquí, uno tras otro.
+    pub fn extract_selection(&mut self, cx: &mut Context<Self>) {
+        let archives: Vec<PathBuf> = self.target_paths().into_iter().filter(|path| is_zip(path)).collect();
+        if archives.is_empty() || !self.source.is_local() {
+            return;
+        }
+        let (dest, progress) = (self.cwd.clone(), self.jobs.progress.clone());
+        let n = archives.len();
+        self.run_job(
+            Job::Extract,
+            n,
+            async move {
+                let mut report = ops::Report::default();
+                for archive in &archives {
+                    let one = crate::archive::extract(archive, &dest, Some(&progress));
+                    report.done += one.done;
+                    report.created.extend(one.created);
+                    report.created_paths.extend(one.created_paths);
+                    report.errors.extend(one.errors);
+                    if progress.is_cancelled() {
+                        break;
+                    }
+                }
+                report
+            },
+            |report| created_undo(report, crate::undo::UndoKind::Extract),
+            cx,
+        );
+    }
+
     /// Copia la selección en la misma carpeta ("x (copia).txt"). Se deshace como una copia.
     pub fn duplicate(&mut self, cx: &mut Context<Self>) {
         let items = self.target_items();
@@ -367,4 +414,17 @@ impl Explorer {
             self.paste_items(items, self.source.clone(), Op::Copy, cx);
         }
     }
+}
+
+/// `.zip` (sin distinguir mayúsculas).
+pub fn is_zip(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+}
+
+/// Deshacer lo creado = mandarlo a la papelera, con el nombre de la acción original.
+fn created_undo(report: &ops::Report, kind: crate::undo::UndoKind) -> Option<Undo> {
+    (!report.created_paths.is_empty()).then(|| Undo::Kind {
+        kind,
+        action: Box::new(Undo::Copy { created: report.created_paths.clone() }),
+    })
 }
