@@ -3,7 +3,7 @@
 use crate::icons::Icon;
 use gpui::{Rgba, WindowAppearance, rgb, rgba};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     System,
     Light,

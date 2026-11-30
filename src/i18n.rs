@@ -1,7 +1,7 @@
 //! i18n mínimo: tablas estáticas, sin dependencias ni carga de ficheros (coste de arranque cero).
 //! Para muchos idiomas o plurales complejos, migrar a Fluent (`fluent-bundle`).
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     Es,
     Ca,

@@ -844,3 +844,50 @@ fn servers_browse_upload_and_prompts() {
     handle.update(&mut app, |explorer, _, cx| explorer.add_server(cx)).unwrap();
     screenshot(&mut app, handle, "server-form");
 }
+
+#[test]
+fn preferences_survive_a_restart() {
+    let _config = crate::config::test_lock();
+    let config = tempfile::tempdir().unwrap();
+    crate::config::set_test_dir(Some(config.path().to_path_buf()));
+    let folder = tempfile::tempdir().unwrap();
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let first = open(&mut app, folder.path().to_path_buf());
+    first.update(&mut app, |explorer, _, _| {
+        assert!(!explorer.show_hidden && explorer.sort_column == SortColumn::Name, "sin fichero: por defecto");
+    }).unwrap();
+    first.update(&mut app, |explorer, _, cx| {
+        explorer.toggle_hidden(cx);
+        explorer.change_sort(SortColumn::Size, cx);
+        explorer.change_sort(SortColumn::Size, cx); // segunda vez: descendente
+        explorer.cycle_theme(cx); // Auto → Claro
+        explorer.cycle_lang(cx);
+    }).unwrap();
+    let file = config.path().join(crate::prefs::FILE_NAME);
+    for _ in 0..300 {
+        app.run_until_parked();
+        let saved = crate::prefs::Prefs::parse(&std::fs::read_to_string(&file).unwrap_or_default());
+        if saved.lang.is_some() && saved.show_hidden == Some(true) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let saved = crate::prefs::Prefs::parse(&std::fs::read_to_string(&file).unwrap());
+    assert_eq!(saved.show_hidden, Some(true));
+    assert_eq!((saved.sort, saved.descending), (Some(SortColumn::Size), Some(true)));
+    assert_eq!(saved.theme, Some(Mode::Light));
+
+    // Una ventana nueva arranca como se dejó.
+    let second = open(&mut app, folder.path().to_path_buf());
+    second.update(&mut app, |explorer, _, _| {
+        assert!(explorer.show_hidden);
+        assert_eq!((explorer.sort_column, explorer.sort_descending), (SortColumn::Size, true));
+        assert_eq!(explorer.mode, Mode::Light);
+        assert_eq!(Some(explorer.lang), saved.lang);
+    }).unwrap();
+    crate::config::set_test_dir(None);
+}

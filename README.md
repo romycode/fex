@@ -27,6 +27,7 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
 - **Copiar ruta** (`Ctrl+Alt+C`) de la selección, o de la carpeta actual desde el menú de una zona vacía.
 - **Campos de texto con ratón**: clic coloca el cursor, arrastrar selecciona, doble clic toma la palabra, triple clic todo y `Shift`+clic amplía. Con IME, lo que se compone va subrayado y los candidatos salen bajo el texto. Los textos largos se desplazan para que el cursor siempre se vea.
 - **Espacio libre** del disco actual en la barra de estado; se actualiza tras cada operación.
+- **Recuerda tus preferencias** entre sesiones: ocultos, orden, tema, idioma (solo si lo cambiaste; si no, se detecta del sistema) y tamaño de la ventana o si estaba maximizada. Se guardan en `~/.config/fex/prefs` (`~/Library/Application Support/fex/prefs` en macOS). `--light`, `--dark` y `--lang=` valen solo para esa sesión y no cambian lo guardado.
 - Tema claro y oscuro. En modo Auto sigue la apariencia del sistema y cambia en caliente. Se puede forzar con `--light`/`--dark` o con el botón.
 - Barra lateral con los directorios habituales del usuario y migas de pan clicables.
 - **Carpetas fijadas** en la barra lateral. Fija la carpeta actual con el botón de la chincheta o con `Ctrl+D`. Los accesos se guardan entre sesiones.

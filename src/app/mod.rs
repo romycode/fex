@@ -262,6 +262,14 @@ pub struct Explorer {
     pub lang: Lang,
     /// Atajos efectivos (por defecto + fichero `keymap` del usuario).
     pub bindings: bindings::Bindings,
+    /// Preferencias guardadas. Solo cambian cuando el usuario cambia algo: lo que fuerzan
+    /// `--light`, `--dark` o `--lang=` no se guarda.
+    pub prefs: crate::prefs::Prefs,
+    /// Guardado de la ventana pendiente (se espera a que se deje de redimensionar).
+    prefs_task: Option<Task<()>>,
+    /// Orden de los guardados (ver [`crate::prefs::save`]).
+    prefs_order: u64,
+    _window_bounds: Subscription,
 
     watcher: Option<DirWatcher>,
     watch_tx: mpsc::UnboundedSender<()>,
@@ -280,6 +288,8 @@ impl Explorer {
     pub fn new(cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Re-pinta cuando el sistema cambia entre claro y oscuro (portal color-scheme).
         let appearance = cx.observe_window_appearance(window, |_, _, cx| cx.notify());
+        let window_bounds = cx.observe_window_bounds(window, |this, window, cx| this.window_resized(window, cx));
+        let prefs = crate::prefs::load();
 
         // Eventos del watcher nativo → refresco con debounce y como mucho ~2.5/s.
         let (watch_tx, mut watch_rx) = mpsc::unbounded::<()>();
@@ -342,9 +352,9 @@ impl Explorer {
             cwd: PathBuf::new(),
             home: std::env::var_os("HOME").map(PathBuf::from),
             entries: Vec::new(),
-            show_hidden: false,
-            sort_column: SortColumn::Name,
-            sort_descending: false,
+            show_hidden: prefs.show_hidden.unwrap_or(false),
+            sort_column: prefs.sort.unwrap_or(SortColumn::Name),
+            sort_descending: prefs.descending.unwrap_or(false),
             loading: false,
             error: None,
             generation: 0,
@@ -366,9 +376,13 @@ impl Explorer {
             keychain_tried: HashSet::new(),
             connecting: None,
             jobs: Jobs::default(),
-            mode: Mode::System,
-            lang: Lang::detect(),
+            mode: prefs.theme.unwrap_or(Mode::System),
+            lang: prefs.lang.unwrap_or_else(Lang::detect),
             bindings: bindings::Bindings::default(),
+            prefs,
+            prefs_task: None,
+            prefs_order: 0,
+            _window_bounds: window_bounds,
             watcher: None,
             watch_tx,
             focus: cx.focus_handle(),
@@ -514,17 +528,63 @@ impl Explorer {
 
     pub fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
         self.show_hidden = !self.show_hidden;
+        self.prefs.show_hidden = Some(self.show_hidden);
+        self.save_prefs(cx);
         self.reload(Vec::new(), cx);
     }
 
     pub fn cycle_lang(&mut self, cx: &mut Context<Self>) {
         self.lang = self.lang.next();
+        self.prefs.lang = Some(self.lang);
+        self.save_prefs(cx);
         cx.notify();
     }
 
     pub fn cycle_theme(&mut self, cx: &mut Context<Self>) {
         self.mode = self.mode.next();
+        self.prefs.theme = Some(self.mode);
+        self.save_prefs(cx);
         cx.notify();
+    }
+
+    /// Guarda las preferencias en background. Un fallo se avisa pero no estorba.
+    pub(crate) fn save_prefs(&mut self, cx: &mut Context<Self>) {
+        let prefs = self.prefs;
+        // Ordenados también entre ventanas: el reloj, no un contador por ventana.
+        self.prefs_order = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(self.prefs_order + 1, |d| (d.as_nanos() as u64).max(self.prefs_order + 1));
+        let order = self.prefs_order;
+        let task = cx.background_spawn(async move { crate::prefs::save(&prefs, order) });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = task.await {
+                this.update(cx, |this, cx| this.set_notice(jobs::Notice::Error(format!("prefs: {error}")), cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// La ventana cambió de tamaño o se maximizó: se guarda medio segundo después del último
+    /// cambio, no en cada paso de un redimensionado.
+    fn window_resized(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut prefs = self.prefs;
+        match window.window_bounds() {
+            gpui::WindowBounds::Windowed(bounds) => {
+                prefs.window = Some((bounds.size.width.as_f32().round(), bounds.size.height.as_f32().round()));
+                prefs.maximized = Some(false);
+            }
+            gpui::WindowBounds::Maximized(_) => prefs.maximized = Some(true),
+            // Pantalla completa es de un momento: no se recuerda.
+            gpui::WindowBounds::Fullscreen(_) => return,
+        }
+        if prefs == self.prefs {
+            return;
+        }
+        self.prefs = prefs;
+        self.prefs_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            this.update(cx, |this, cx| this.save_prefs(cx)).ok();
+        }));
     }
 
     pub fn toggle_pin(&mut self, cx: &mut Context<Self>) {
