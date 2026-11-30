@@ -28,6 +28,8 @@ pub enum Row {
     Protocol,
     Auth,
     PlainFtp,
+    /// Guardar la contraseña en el llavero.
+    Remember,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -50,6 +52,8 @@ pub struct ServerForm {
     pub protocol: Protocol,
     pub auth: AuthChoice,
     pub plain_ftp: bool,
+    /// Guardar la contraseña en el llavero. Desmarcado: se olvida la que hubiera.
+    pub remember: bool,
     /// Viene de ~/.ssh/config: al guardar pasa a ser una conexión de fex con el mismo nombre.
     pub from_ssh_config: bool,
     inputs: Vec<(Field, LineInput)>,
@@ -95,6 +99,7 @@ impl ServerForm {
             protocol,
             auth,
             plain_ftp: existing.is_some_and(|c| c.plain_ftp),
+            remember: true,
             from_ssh_config: existing.is_some_and(|c| c.from_ssh_config),
             inputs,
             focus: 0,
@@ -105,8 +110,8 @@ impl ServerForm {
     pub fn rows(&self) -> Vec<Row> {
         let mut rows = vec![Row::Text(Field::Name), Row::Protocol, Row::Text(Field::Host), Row::Text(Field::Port), Row::Text(Field::User), Row::Auth];
         match self.auth {
-            AuthChoice::Key => rows.extend([Row::Text(Field::KeyFile), Row::Text(Field::Password)]),
-            AuthChoice::Password => rows.push(Row::Text(Field::Password)),
+            AuthChoice::Key => rows.extend([Row::Text(Field::KeyFile), Row::Text(Field::Password), Row::Remember]),
+            AuthChoice::Password => rows.extend([Row::Text(Field::Password), Row::Remember]),
             AuthChoice::Auto | AuthChoice::Anonymous => {}
         }
         rows.push(Row::Text(Field::Path));
@@ -170,6 +175,7 @@ impl ServerForm {
                 self.auth = choices[(index + 1) % choices.len()];
             }
             Row::PlainFtp => self.plain_ftp = !self.plain_ftp,
+            Row::Remember => self.remember = !self.remember,
             Row::Text(_) => {}
         }
         self.focus_row(row);
@@ -288,6 +294,9 @@ mod tests {
         let (c, password) = form.build(&[], s).unwrap();
         assert_eq!((c.protocol, c.auth.clone(), c.plain_ftp), (Protocol::Ftp, Auth::Password, true));
         assert_eq!(password.as_deref(), Some("s3cr3t"));
+        assert!(form.remember, "recordar viene marcado");
+        form.toggle(Row::Remember);
+        assert!(!form.remember && form.rows().contains(&Row::Remember));
         assert_eq!(form.build(&["nas"], s).unwrap_err(), format!("{}: nas", s.s3_name_taken));
     }
 

@@ -29,7 +29,7 @@ fn label(field: Field, protocol: Protocol, s: &Strings) -> (&'static str, Option
         Field::Host => (s.server_host, Some("nas.local")),
         Field::Port => (s.server_port, Some(if protocol == Protocol::Sftp { "22" } else { "21" })),
         Field::User => (s.server_user, Some(s.s3_optional)),
-        Field::Password => (s.server_password, Some(s.server_password_hint)),
+        Field::Password => (s.server_password, Some(s.s3_optional)),
         Field::KeyFile => (s.server_key_file, Some("~/.ssh/id_ed25519")),
         Field::Path => (s.server_path, Some(s.server_path_hint)),
         Field::CaFile => (s.server_ca_file, Some(s.s3_optional)),
@@ -95,6 +95,7 @@ impl Explorer {
                     s.server_plain_ftp,
                     switch(form.plain_ftp, is_focused, s.server_plain_ftp_on, t).into_any_element(),
                 ),
+                Row::Remember => ("", switch(form.remember, is_focused, s.remember_password, t).into_any_element()),
             };
             div()
                 .id(SharedString::from(format!("server-form-{row:?}")))
@@ -183,11 +184,19 @@ impl Explorer {
                         .bg(t.path_bg)
                         .child(field),
                 )
-                .child(div().text_xs().text_color(if prompt.wrong { t.error } else { t.faint }).child(if prompt.wrong {
-                    s.password_wrong
-                } else {
-                    s.password_hint
-                }))
+                .when(prompt.wrong, |d| d.child(div().text_xs().text_color(t.error).child(s.password_wrong)))
+                .child(
+                    div()
+                        .id("password-remember")
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            if let Modal::ServerPassword(prompt) = &mut this.modal {
+                                prompt.remember = !prompt.remember;
+                                cx.notify();
+                            }
+                        }))
+                        .child(switch(prompt.remember, false, s.remember_password, t)),
+                )
                 .child(
                     div()
                         .pt_3()
