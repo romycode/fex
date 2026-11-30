@@ -84,7 +84,7 @@ pub fn drop_op(items: &[Item], dest: &Location, modifiers: &Modifiers) -> Op {
     let Ok(dest_dev) = std::fs::metadata(dir).map(|meta| meta.dev()) else { return Op::Copy };
     let same_device = items.iter().all(|item| match item {
         Item::Local(path) => std::fs::symlink_metadata(path).is_ok_and(|meta| meta.dev() == dest_dev),
-        Item::S3(_) => false,
+        Item::S3(_) | Item::Remote(_) => false,
     });
     if same_device { Op::Move } else { Op::Copy }
 }
@@ -157,7 +157,7 @@ fn dragged(items: Vec<(Item, bool)>, lang: crate::i18n::Lang, theme: Theme) -> D
         .iter()
         .filter_map(|(item, is_dir)| match item {
             Item::Local(path) => Some((path.clone(), *is_dir)),
-            Item::S3(_) => None,
+            Item::S3(_) | Item::Remote(_) => None,
         })
         .collect();
     DraggedItems {

@@ -19,6 +19,16 @@ impl Explorer {
     pub fn crumbs(&self) -> Vec<(SharedString, Location)> {
         let mut out = Vec::new();
         match &self.source {
+            Location::Remote(location) => {
+                // Raíz con el nombre de la conexión y después cada carpeta.
+                let mut current = location.clone();
+                loop {
+                    out.push((current.label().into(), Location::Remote(current.clone())));
+                    let Some(parent) = current.parent() else { break };
+                    current = parent;
+                }
+                out.reverse();
+            }
             Location::S3(location) => {
                 let mut current = location.clone();
                 loop {

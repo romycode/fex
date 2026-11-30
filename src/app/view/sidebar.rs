@@ -142,7 +142,7 @@ impl Explorer {
         // Conexiones S3: clic para explorar, lápiz para editar, "+" para añadir.
         let browsing = match &self.source {
             Location::S3(location) => Some(location.connection()),
-            Location::Local(_) => None,
+            Location::Local(_) | Location::Remote(_) => None,
         };
         let connections = self
             .s3_connections
@@ -178,6 +178,50 @@ impl Explorer {
                 div().id(SharedString::from(format!("s3-row-{i}"))).flex().items_center().gap_0p5().child(link).child(edit_button)
             })
             .collect::<Vec<_>>();
+        // Servidores SFTP/FTP: clic para conectar, lápiz para editar, "+" para añadir.
+        let browsing_server = match &self.source {
+            Location::Remote(location) => Some(location.connection.as_str()),
+            _ => None,
+        };
+        let servers = self
+            .servers
+            .iter()
+            .enumerate()
+            .map(|(i, server)| {
+                let active = browsing_server == Some(server.name.as_str());
+                let busy = self.connecting.as_deref() == Some(server.name.as_str());
+                let open = server.name.clone();
+                let edit = server.name.clone();
+                let link = div()
+                    .id(SharedString::from(format!("server-{i}")))
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(server.name.clone()))
+                    .aria_description(server.summary())
+                    .h(px(34.))
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .text_color(if active { t.text } else { t.muted })
+                    .when(active, |d| d.bg(t.selection).font_weight(FontWeight::MEDIUM))
+                    .when(!active, |d| d.hover(|d| d.bg(t.hover)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_server(open.clone(), cx)))
+                    .child(Icon::Server.el(15.).text_color(if active || busy { t.accent } else { t.faint }))
+                    .child(div().min_w_0().truncate().child(SharedString::from(server.name.clone())));
+                let edit_button =
+                    icon_button(SharedString::from(format!("server-edit-{i}")), Icon::Pencil, s.server_edit, "", false, *t)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.edit_server(&edit, cx)));
+                div().id(SharedString::from(format!("server-row-{i}"))).flex().items_center().gap_0p5().child(link).child(edit_button)
+            })
+            .collect::<Vec<_>>();
+        let add_server = commands::find("servers.add");
+        let add_server_button = icon_button("server-add", Icon::Plus, s.server_add, self.shortcut(add_server), false, *t)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| commands::run(this, add_server, cx)));
+
         let add = commands::find("s3.add");
         let add_button = icon_button("s3-add", Icon::Plus, s.s3_add, self.shortcut(add), false, *t)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| commands::run(this, add, cx)));
@@ -200,6 +244,13 @@ impl Explorer {
                     .child(heading("Amazon S3", t).child(add_button))
                     .when(connections.is_empty(), |d| d.child(empty(s.s3_no_connections)))
                     .children(connections),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .child(heading(s.servers, t).child(add_server_button))
+                    .when(servers.is_empty(), |d| d.child(empty(s.no_servers)))
+                    .children(servers),
             )
             .child(
                 div()

@@ -20,6 +20,8 @@ keymap.rs          atajos como datos ("mod-shift-n") y diferencias Linux/macOS
 config.rs          directorio de configuración por plataforma (keymap, pins, conexiones S3)
 backend.rs         Location, Item, Capabilities y operaciones comunes  ← extensión de backends
 fs.rs ops.rs safe_fs.rs undo.rs watch.rs sidebar.rs s3/ (listar y escribir; fake.rs para tests)
+remote/            SFTP y FTP: RemoteFs por protocolo (sftp.rs, ftp.rs), operaciones comunes (ops.rs),
+                   conexiones (connection.rs) y un servidor falso en memoria (fake.rs)
 history.rs find.rs properties.rs launch.rs (atrás/adelante, buscar, propiedades, abrir y terminal)
                    dominio puro, sin GPUI, con tests propios
 theme.rs icons.rs i18n.rs input.rs

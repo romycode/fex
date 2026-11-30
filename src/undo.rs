@@ -62,6 +62,11 @@ pub enum Undo {
         first: Box<Undo>,
         then: Box<Undo>,
     },
+    /// Escritura en un servidor SFTP/FTP: lo creado se borra solo si no cambió; lo movido vuelve.
+    Remote {
+        kind: UndoKind,
+        change: crate::remote::ops::Change,
+    },
     /// Escritura en S3. Lleva los ETags: solo se toca lo que no haya cambiado.
     S3 {
         kind: UndoKind,
@@ -81,7 +86,7 @@ impl Undo {
             Undo::NewFolder { .. } => UndoKind::NewFolder,
             Undo::NewFile { .. } => UndoKind::NewFile,
             Undo::Trash { .. } => UndoKind::Trash,
-            Undo::S3 { kind, .. } => *kind,
+            Undo::S3 { kind, .. } | Undo::Remote { kind, .. } => *kind,
         }
     }
 
@@ -95,7 +100,7 @@ impl Undo {
             Undo::Then { first, then } => {
                 return Ok(Undo::Then { first: Box::new((**first).clone().guard()?), then: Box::new((**then).clone().guard()?) });
             }
-            Undo::Trash { .. } | Undo::Guarded { .. } | Undo::S3 { .. } => return Ok(self),
+            Undo::Trash { .. } | Undo::Guarded { .. } | Undo::S3 { .. } | Undo::Remote { .. } => return Ok(self),
         };
         let snapshots =
             paths.iter().map(|path| crate::safe_fs::Snapshot::capture(path)).collect::<io::Result<Vec<_>>>()?;
@@ -137,7 +142,7 @@ impl Undo {
                 Some(Undo::Move { pairs: pairs.iter().map(|(original, now)| (now.clone(), original.clone())).collect() })
             }
             Undo::Rename { dir, from, to } => Some(Undo::Rename { dir: dir.clone(), from: to.clone(), to: from.clone() }),
-            Undo::NewFolder { .. } | Undo::NewFile { .. } | Undo::Then { .. } | Undo::S3 { .. } => None,
+            Undo::NewFolder { .. } | Undo::NewFile { .. } | Undo::Then { .. } | Undo::S3 { .. } | Undo::Remote { .. } => None,
         }
     }
 
@@ -228,6 +233,7 @@ impl Undo {
             },
             Undo::Trash { paths } => restore_from_trash(&paths, &mut r),
             Undo::S3 { change, .. } => r = futures::executor::block_on(crate::s3::revert(change)),
+            Undo::Remote { change, .. } => r = crate::remote::ops::revert(change),
         }
         r
     }

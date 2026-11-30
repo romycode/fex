@@ -21,6 +21,7 @@ impl Explorer {
             Modal::Palette(palette) => Some(&mut palette.input),
             Modal::Find(find) => Some(&mut find.input),
             Modal::Search(search) => Some(&mut search.input),
+            Modal::ServerPassword(prompt) => Some(&mut prompt.input),
             _ => None,
         }
     }
@@ -32,6 +33,7 @@ impl Explorer {
             Modal::Palette(palette) => Some(&palette.input),
             Modal::Find(find) => Some(&find.input),
             Modal::Search(search) => Some(&search.input),
+            Modal::ServerPassword(prompt) => Some(&prompt.input),
             _ => None,
         }
     }

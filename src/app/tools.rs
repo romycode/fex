@@ -120,6 +120,7 @@ impl Explorer {
                     Some(object) => object.uri(),
                     None => return,
                 },
+                crate::backend::Location::Remote(location) => location.uri(),
             }
         } else {
             items.iter().map(Item::to_clipboard).collect::<Vec<_>>().join("\n")

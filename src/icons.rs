@@ -78,6 +78,7 @@ icons! {
     Undo => "undo",
     Eject => "eject",
     Redo => "redo",
+    Server => "server",
 }
 
 impl Icon {
