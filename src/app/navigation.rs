@@ -246,6 +246,9 @@ impl Explorer {
             self.sort_column = column;
             self.sort_descending = false;
         }
+        self.prefs.sort = Some(self.sort_column);
+        self.prefs.descending = Some(self.sort_descending);
+        self.save_prefs(cx);
         self.sort_listing();
         self.scroll.scroll_to_item(self.selection.cursor, ScrollStrategy::Nearest);
         cx.notify();

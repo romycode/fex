@@ -25,6 +25,7 @@ mod launch;
 #[cfg(target_os = "macos")]
 mod macos;
 mod ops;
+mod prefs;
 mod properties;
 mod s3;
 mod remote;
@@ -130,7 +131,17 @@ fn main() {
 
     application().with_assets(Assets).run(move |cx: &mut App| {
         eprintln!("[fex] app lista: {:.1} ms", since_start_ms());
-        let bounds = Bounds::centered(None, size(px(1000.), px(640.)), cx);
+        // Tamaño de la última vez, sin salirse de la pantalla.
+        let saved = prefs::load();
+        let (mut width, mut height) = saved.window.unwrap_or((1000., 640.));
+        if let Some(display) = cx.primary_display() {
+            let screen = display.bounds().size;
+            width = width.min(screen.width.as_f32());
+            height = height.min(screen.height.as_f32());
+        }
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+        let window_bounds =
+            if saved.maximized == Some(true) { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) };
         let options = WindowOptions {
             window_background: WindowBackgroundAppearance::Transparent,
             ..Default::default()
@@ -146,7 +157,7 @@ fn main() {
         };
         cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
                 app_id: Some("fex".into()),
                 ..options
             },
