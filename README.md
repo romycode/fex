@@ -25,6 +25,8 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
 - **Papelera** en la barra lateral: lista lo que hay (nombre, carpeta de origen, cuándo), restaura sin sobrescribir y vacía con doble confirmación. En macOS abre `~/.Trash`.
 - **Expulsar discos** con el botón de los discos extraíbles (USB, tarjetas o montados por el escritorio en `/media` y `/run/media`; los internos no lo muestran). Prueba `gio mount -e`, después `udisksctl`, `fusermount -u` si es FUSE y `umount`; `diskutil eject` en macOS. Cada intento tiene tiempo límite (60 s para `gio`, que puede pedir permiso; 20 s el resto). No expulsa con una operación de archivos en curso, y si estás dentro del disco vuelve antes a la carpeta personal. Nunca fuerza: con ficheros abiertos falla y lo dice.
 - **Copiar ruta** (`Ctrl+Alt+C`) de la selección, o de la carpeta actual desde el menú de una zona vacía.
+- **Campos de texto con ratón**: clic coloca el cursor, arrastrar selecciona, doble clic toma la palabra, triple clic todo y `Shift`+clic amplía. Con IME, lo que se compone va subrayado y los candidatos salen bajo el texto. Los textos largos se desplazan para que el cursor siempre se vea.
+- **Espacio libre** del disco actual en la barra de estado; se actualiza tras cada operación.
 - Tema claro y oscuro. En modo Auto sigue la apariencia del sistema y cambia en caliente. Se puede forzar con `--light`/`--dark` o con el botón.
 - Barra lateral con los directorios habituales del usuario y migas de pan clicables.
 - **Carpetas fijadas** en la barra lateral. Fija la carpeta actual con el botón de la chincheta o con `Ctrl+D`. Los accesos se guardan entre sesiones.
@@ -328,7 +330,6 @@ No incluye todavía:
 - fusionar carpetas al reemplazar (reemplazar manda la carpeta existente entera a la papelera)
 - rehacer de carpetas y archivos nuevos, de pegar reemplazando y de S3
 - copiar entre conexiones S3 distintas
-- selección con ratón en los campos de texto. El IME funciona, pero el texto en composición no se subraya y la ventana de candidatos sale bajo el campo, no bajo el cursor
 - búsqueda por contenido
 - pestañas
 

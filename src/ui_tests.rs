@@ -633,3 +633,74 @@ fn conflicts_redo_drop_and_search() {
         assert_eq!(explorer.target_paths(), [src.join("deep/er/needle.md")]);
     }).unwrap();
 }
+
+#[test]
+fn mouse_selects_text_in_fields_and_free_space_is_shown() {
+    let _config = crate::config::test_lock();
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("foto de niño.jpg"), "").unwrap();
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, folder.path().to_path_buf());
+    app.run_until_parked();
+    handle.update(&mut app, |explorer, _, _| {
+        let (free, total) = explorer.free_space.expect("espacio libre tras listar");
+        assert!(total > 0 && free <= total);
+    }).unwrap();
+
+    app.update_window(handle.into(), |_, window, cx| {
+        key(window, cx, "f2");
+        let _ = window.draw(cx);
+    }).unwrap();
+    let at = |app: &mut HeadlessAppContext, index: usize| {
+        handle
+            .update(app, |explorer, _, _| {
+                let layout = explorer.field.as_ref().expect("el campo se maquetó");
+                gpui::point(layout.x_for_index(index) + px(0.5), layout.bounds.center().y)
+            })
+            .unwrap()
+    };
+    let parts = |app: &mut HeadlessAppContext| {
+        handle
+            .update(app, |explorer, _, _| {
+                let Modal::Rename(rename) = &explorer.modal else { panic!("debería estar renombrando") };
+                let (a, b, c) = rename.input.parts();
+                (a.to_owned(), b.to_owned(), c.to_owned())
+            })
+            .unwrap()
+    };
+    // Clic y arrastrar.
+    let (from, to) = (at(&mut app, 2), at(&mut app, 7));
+    handle.update(&mut app, |explorer, _, cx| {
+        explorer.field_mouse_down(from, 1, false, cx);
+        explorer.field_mouse_drag(to, cx);
+        explorer.field_drag = None;
+    }).unwrap();
+    assert_eq!(parts(&mut app), ("fo".into(), "to de".into(), " niño.jpg".into()));
+    // Shift+clic amplía desde el mismo ancla.
+    let further = at(&mut app, "foto de niño".len());
+    handle.update(&mut app, |explorer, _, cx| explorer.field_mouse_down(further, 1, true, cx)).unwrap();
+    assert_eq!(parts(&mut app), ("fo".into(), "to de niño".into(), ".jpg".into()));
+    // Doble clic: la palabra; triple: todo.
+    let word = at(&mut app, 9);
+    handle.update(&mut app, |explorer, _, cx| explorer.field_mouse_down(word, 2, false, cx)).unwrap();
+    assert_eq!(parts(&mut app), ("foto de ".into(), "niño".into(), ".jpg".into()));
+    handle.update(&mut app, |explorer, _, cx| explorer.field_mouse_down(word, 3, false, cx)).unwrap();
+    assert_eq!(parts(&mut app).1, "foto de niño.jpg");
+    // El IME coloca sus candidatos bajo el texto, no en la esquina del campo.
+    handle.update(&mut app, |explorer, window, cx| {
+        use gpui::EntityInputHandler;
+        let layout_left = explorer.field.as_ref().unwrap().bounds.left();
+        let bounds = explorer.bounds_for_range(5..7, gpui::Bounds::default(), window, cx).unwrap();
+        assert!(bounds.left() > layout_left);
+        assert_eq!(explorer.character_index_for_point(at_point(bounds.left()), window, cx), Some(5));
+    }).unwrap();
+    screenshot(&mut app, handle, "rename-selection");
+}
+
+fn at_point(x: gpui::Pixels) -> gpui::Point<gpui::Pixels> {
+    gpui::point(x + px(0.5), px(0.))
+}

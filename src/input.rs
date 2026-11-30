@@ -2,7 +2,10 @@
 //!
 //! IME: el sistema escribe a través de `EntityInputHandler` (ver `app::ime`) con rangos en
 //! UTF-16; aquí se traducen a bytes. El texto en composición (`marked`) forma parte de `text`
-//! hasta que el IME lo confirma o lo quita. La selección con ratón sigue sin estar.
+//! hasta que el IME lo confirma o lo quita.
+//!
+//! Ratón: clic coloca el cursor, arrastrar selecciona, doble clic toma la palabra y triple clic
+//! todo. Las posiciones llegan en bytes desde la línea maquetada (`view::text_field`).
 
 use std::ops::Range;
 
@@ -77,6 +80,51 @@ impl LineInput {
         self.delete_sel();
         self.text.insert_str(self.cursor, &s);
         self.cursor += s.len();
+    }
+
+    // ---------------------------------------------------------------- ratón ----
+
+    /// `index` ajustado a una frontera de carácter dentro del texto.
+    fn boundary(&self, index: usize) -> usize {
+        let mut index = index.min(self.text.len());
+        while !self.text.is_char_boundary(index) {
+            index -= 1;
+        }
+        index
+    }
+
+    /// Clic: cursor ahí, sin selección.
+    pub fn click(&mut self, index: usize) {
+        self.cursor = self.boundary(index);
+        self.sel = None;
+        self.marked = None;
+    }
+
+    /// Arrastrar (o Shift+clic) desde `anchor` hasta `index`.
+    pub fn select_to(&mut self, anchor: usize, index: usize) {
+        let (anchor, index) = (self.boundary(anchor), self.boundary(index));
+        self.cursor = index;
+        self.sel = (anchor != index).then(|| anchor.min(index)..anchor.max(index));
+        self.marked = None;
+    }
+
+    /// Doble clic: la palabra bajo `index` (letras y números; si no hay, el carácter).
+    pub fn select_word(&mut self, index: usize) {
+        let index = self.boundary(index);
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let start = self.text[..index].char_indices().rev().take_while(|(_, c)| word(*c)).last().map_or(index, |(i, _)| i);
+        let end = self.text[index..].char_indices().find(|(_, c)| !word(*c)).map_or(self.text.len(), |(i, _)| index + i);
+        let end = if start == end { self.text[index..].chars().next().map_or(index, |c| index + c.len_utf8()) } else { end };
+        self.select_to(start, end);
+    }
+
+    /// Donde empezó la selección actual (para seguir arrastrando o Shift+clic).
+    pub fn anchor(&self) -> usize {
+        match &self.sel {
+            Some(range) if range.start == self.cursor => range.end,
+            Some(range) => range.start,
+            None => self.cursor,
+        }
     }
 
     // ------------------------------------------------------------------ IME ----
@@ -242,5 +290,30 @@ mod tests {
         // Reemplazar un rango explícito: "niño" (UTF-16 3..7).
         i.replace_utf16(Some(3..7), "nino");
         assert_eq!(i.text, "𝄞 nino仮名");
+    }
+
+    #[test]
+    fn mouse_click_drag_and_word() {
+        let mut i = LineInput::new("foto de niño.jpg".into(), 0);
+        i.click(5);
+        assert_eq!((i.cursor, i.sel.clone()), (5, None));
+        // Dentro de "ñ" (2 bytes): se ajusta a la frontera anterior.
+        i.click(11);
+        assert_eq!(i.cursor, 10);
+        i.select_to(5, 2);
+        assert_eq!(i.parts(), ("fo", "to ", "de niño.jpg"));
+        assert_eq!(i.anchor(), 5);
+        i.select_word(9);
+        assert_eq!(i.parts(), ("foto de ", "niño", ".jpg"));
+        // Al borde de una palabra se toma la palabra.
+        i.select_word(4);
+        assert_eq!(i.parts(), ("", "foto", " de niño.jpg"));
+        // Entre separadores: solo ese carácter.
+        let mut i = LineInput::new("a - b".into(), 0);
+        i.select_word(2);
+        assert_eq!(i.parts(), ("a ", "-", " b"));
+        let mut i = LineInput::new("foto de niño.jpg".into(), 0);
+        i.select_to(0, 0);
+        assert_eq!(i.sel, None);
     }
 }

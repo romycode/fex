@@ -43,9 +43,8 @@ impl Explorer {
         if let Modal::Rename(r) = &self.modal
             && r.original == e.name
         {
-            let (pre, sel, post) = r.input.parts();
-            let caret = div().flex_none().w(px(1.5)).h(px(16.)).bg(t.accent);
-            return div()
+            let field = super::text_field::TextField::new(cx.entity(), &r.input, t.text_selection, t.accent);
+            return super::text_field::mouse_handlers(div(), cx)
                 .flex_1()
                 .min_w_0()
                 .h(px(24.))
@@ -58,14 +57,8 @@ impl Explorer {
                 .bg(t.bg)
                 .border_1()
                 .border_color(t.accent)
-                .child(SharedString::from(pre.to_owned()))
-                .when(!sel.is_empty(), |d| {
-                    d.child(div().bg(t.text_selection).child(SharedString::from(sel.to_owned())))
-                })
-                .child(caret)
-                .child(SharedString::from(post.to_owned()))
-                .relative()
-                .child(crate::app::ime::ime_anchor(self.focus.clone(), cx))
+                .cursor_text()
+                .child(field)
                 .into_any_element();
         }
         div()

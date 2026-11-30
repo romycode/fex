@@ -161,6 +161,7 @@ impl Explorer {
         }
 
         self.status_count = Some((self.entries.len(), took.as_secs_f64() * 1e3));
+        self.refresh_free_space(cx);
         let caps = self.caps();
         if caps.watch {
             self.watch_cwd();
@@ -168,6 +169,29 @@ impl Explorer {
         if caps.stat_pass {
             self.start_stat_pass(generation, cx);
         }
+    }
+
+    /// Espacio libre del disco actual. Tras cada listado (también los refrescos que siguen a
+    /// copiar o borrar). En background: en un disco de red `statvfs` puede tardar.
+    fn refresh_free_space(&mut self, cx: &mut Context<Self>) {
+        if !self.source.is_local() {
+            self.free_space = None;
+            return;
+        }
+        let dir = self.cwd.clone();
+        let task = cx.background_spawn(async move { (crate::fs::free_space(&dir).ok(), dir) });
+        cx.spawn(async move |this, cx| {
+            let (space, dir) = task.await;
+            this.update(cx, |this, cx| {
+                // Si mientras tanto se navegó a otro sitio, el dato ya no vale.
+                if this.cwd == dir && this.source.is_local() && this.free_space != space {
+                    this.free_space = space;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn watch_cwd(&mut self) {

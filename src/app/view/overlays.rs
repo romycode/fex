@@ -353,30 +353,21 @@ impl Explorer {
     pub(super) fn render_palette(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let s = self.lang.t();
         let Modal::Palette(palette) = &self.modal else { unreachable!("solo se pinta con la paleta abierta") };
-        let (before, selected_text, after) = palette.input.parts();
         let matches = self.palette_matches(&palette.input.text);
         let selected = palette.selected;
 
-        let field = div()
+        let text = super::text_field::TextField::new(cx.entity(), &palette.input, t.text_selection, t.accent)
+            .placeholder(s.palette_placeholder, t.faint);
+        let field = super::text_field::mouse_handlers(div(), cx)
             .h(px(40.))
             .px_3()
             .flex()
             .items_center()
             .overflow_hidden()
-            .whitespace_nowrap()
+            .cursor_text()
             .border_b_1()
             .border_color(t.border)
-            .when(palette.input.text.is_empty(), |d| {
-                d.child(div().w(px(1.5)).h(px(18.)).bg(t.accent)).child(div().ml_1().text_color(t.faint).child(s.palette_placeholder))
-            })
-            .when(!palette.input.text.is_empty(), |d| {
-                d.child(SharedString::from(before.to_owned()))
-                    .child(div().bg(t.text_selection).child(SharedString::from(selected_text.to_owned())))
-                    .child(div().w(px(1.5)).h(px(18.)).bg(t.accent))
-                    .child(SharedString::from(after.to_owned()))
-            })
-            .relative()
-            .child(crate::app::ime::ime_anchor(self.focus.clone(), cx));
+            .child(text);
 
         let rows = matches.iter().take(crate::app::PALETTE_ROWS).enumerate().map(|(i, command)| {
             let command = *command;
@@ -544,8 +535,9 @@ impl Explorer {
     pub(super) fn render_search(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let s = self.lang.t();
         let Modal::Search(search) = &self.modal else { unreachable!("solo se pinta con la búsqueda abierta") };
-        let (before, selected_text, after) = search.input.parts();
-        let field = div()
+        let text = super::text_field::TextField::new(cx.entity(), &search.input, t.text_selection, t.accent)
+            .placeholder(s.search_placeholder, t.faint);
+        let field = super::text_field::mouse_handlers(div(), cx)
             .h(px(40.))
             .px_3()
             .flex()
@@ -555,24 +547,9 @@ impl Explorer {
             .whitespace_nowrap()
             .border_b_1()
             .border_color(t.border)
+            .cursor_text()
             .child(Icon::Search.el(14.).text_color(t.muted))
-            .when(search.input.text.is_empty(), |d| {
-                d.child(div().w(px(1.5)).h(px(18.)).bg(t.accent))
-                    .child(div().min_w_0().truncate().text_color(t.faint).child(s.search_placeholder))
-            })
-            .when(!search.input.text.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(SharedString::from(before.to_owned()))
-                        .child(div().bg(t.text_selection).child(SharedString::from(selected_text.to_owned())))
-                        .child(div().w(px(1.5)).h(px(18.)).bg(t.accent))
-                        .child(SharedString::from(after.to_owned())),
-                )
-            })
-            .relative()
-            .child(crate::app::ime::ime_anchor(self.focus.clone(), cx));
+            .child(div().flex_1().min_w_0().child(text));
 
         // Ventana de filas alrededor de la seleccionada.
         let rows_shown = crate::app::SEARCH_ROWS;

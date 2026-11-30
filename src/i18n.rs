@@ -54,6 +54,15 @@ impl Lang {
     }
 
     /// Fecha relativa con plurales correctos por idioma.
+    /// Espacio libre del disco: "120.5 GB libres".
+    pub fn free(self, size: &str) -> String {
+        match self {
+            Lang::Es => format!("{size} libres"),
+            Lang::Ca => format!("{size} lliures"),
+            Lang::En => format!("{size} free"),
+        }
+    }
+
     /// Tiempo restante de un trabajo: "quedan 2 min".
     pub fn remaining(self, secs: u64) -> String {
         let span = match secs {
