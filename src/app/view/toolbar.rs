@@ -91,7 +91,9 @@ impl Explorer {
                         .text_xs()
                         .text_color(if find.missing { t.error } else { t.faint })
                         .child(if find.missing { s.no_match } else { s.find_hint }),
-                );
+                )
+                .relative()
+                .child(crate::app::ime::ime_anchor(self.focus.clone(), cx));
         }
         if let Modal::Location(location) = &self.modal {
             let (input, placeholder) = match location {
@@ -116,7 +118,9 @@ impl Explorer {
                 .child(SharedString::from(before.to_owned()))
                 .child(div().bg(t.text_selection).child(SharedString::from(selected.to_owned())))
                 .child(div().w(px(1.)).h(px(18.)).bg(t.accent))
-                .child(SharedString::from(after.to_owned()));
+                .child(SharedString::from(after.to_owned()))
+                .relative()
+                .child(crate::app::ime::ime_anchor(self.focus.clone(), cx));
         }
 
         let crumbs = self.crumbs();

@@ -20,6 +20,10 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
 - **Buscar en la carpeta** (`Ctrl+F` o `/`): el cursor salta a la primera entrada que empieza por lo escrito, o que lo contiene; `↑`/`↓` recorren las coincidencias, `Enter` se queda ahí y `Esc` vuelve a donde estabas.
 - **Propiedades** (`Ctrl+I`): tipo, tamaño total y contenido de las carpetas (recorrido en un hilo propio, sin seguir symlinks, que se corta al cerrar), fechas, permisos y propietario.
 - **Abrir terminal aquí** (`F4`): usa `$TERMINAL`, `xdg-terminal-exec` o la primera terminal conocida que esté instalada; en macOS, Terminal.
+- **Buscar en subcarpetas** (`Ctrl+Shift+F`): busca por nombre bajo la carpeta actual mientras escribes (todas las palabras, sin distinguir mayúsculas). Recorre en anchura, sin seguir symlinks ni salir del disco, en un hilo propio. `Enter` abre la carpeta o va al fichero con él seleccionado. Máximo 2.000 resultados.
+- **Arrastrar y soltar**: filas hacia carpetas de la lista o de la barra lateral, archivos desde otras aplicaciones hacia fex y desde fex hacia otras aplicaciones. En el mismo disco mueve y entre discos copia; `Ctrl` fuerza copiar y `Shift` mover (`⌥` y `⌘` en macOS).
+- **Papelera** en la barra lateral: lista lo que hay (nombre, carpeta de origen, cuándo), restaura sin sobrescribir y vacía con doble confirmación. En macOS abre `~/.Trash`.
+- **Expulsar discos** con el botón de los discos extraíbles (USB, tarjetas o montados por el escritorio en `/media` y `/run/media`; los internos no lo muestran). Prueba `gio mount -e`, después `udisksctl`, `fusermount -u` si es FUSE y `umount`; `diskutil eject` en macOS. Cada intento tiene tiempo límite (60 s para `gio`, que puede pedir permiso; 20 s el resto). No expulsa con una operación de archivos en curso, y si estás dentro del disco vuelve antes a la carpeta personal. Nunca fuerza: con ficheros abiertos falla y lo dice.
 - **Copiar ruta** (`Ctrl+Alt+C`) de la selección, o de la carpeta actual desde el menú de una zona vacía.
 - Tema claro y oscuro. En modo Auto sigue la apariencia del sistema y cambia en caliente. Se puede forzar con `--light`/`--dark` o con el botón.
 - Barra lateral con los directorios habituales del usuario y migas de pan clicables.
@@ -29,10 +33,11 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
 - **Refresco automático** con `notify`, debounce de 150 ms y como mucho ~2,5 refrescos/s. Conserva selección y scroll. Si borran el directorio actual, sube al primer ancestro que exista.
 - **Operaciones de ficheros**, todas en background y sin bloquear la UI:
   - copiar, cortar y pegar, también en recursivo. Los symlinks se copian como symlinks. Entre sistemas de ficheros distintos, mover = copiar + borrar.
+  - si un nombre ya existe en el destino pregunta: **reemplazar** (lo existente va a la papelera; deshacer lo restaura), **omitir** o **mantener ambos** (renombra a `x (2).txt`). En S3 siempre renombra.
   - copia a un directorio temporal y publica el resultado completo mediante un renombrado exclusivo. Los nombres ocupados generan otro nombre, incluso con copias concurrentes.
   - conserva nombres no UTF-8, permisos, fecha de modificación y atributos extendidos de archivos y directorios.
   - al mover entre discos comprueba el origen antes de eliminarlo. Si el borrado falla, informa de la copia completa y de la ruta del origen.
-  - muestra los bytes copiados y un resumen persistente de los errores. Permite reintentar los elementos fallidos cuyo destino sigue sin publicarse.
+  - muestra bytes copiados, total, porcentaje con barra y tiempo restante (el total se calcula antes de empezar; con origen en S3 solo bytes), y un resumen persistente de los errores. Permite reintentar los elementos fallidos cuyo destino sigue sin publicarse.
   - procesa una operación de archivos cada vez, en un hilo propio, y espera a que termine para permitir cerrar la ventana.
   - se puede cancelar desde el pie de la ventana o la paleta. Lo copiado a medias se descarta y lo pendiente queda para reintentar.
   - papelera del sistema mediante freedesktop en Linux y Foundation en macOS.
@@ -41,7 +46,7 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
   - nueva carpeta y nuevo archivo vacío (`Ctrl+Alt+N`), que entran directamente en modo renombrar.
   - duplicar (`Ctrl+Shift+D`): copia la selección en la misma carpeta, como `x (copia).txt`.
 - **Portapapeles del sistema**: al copiar deja las rutas como texto. Al pegar acepta rutas y URI `file://`, entradas de Nautilus/GNOME en Linux y archivos copiados desde Finder en macOS.
-- **Deshacer (Ctrl+Z)**, con una pila de 50 pasos. Comprueba la identidad y los metadatos del árbol afectado antes de revertir copiar, mover, renombrar y crear carpetas:
+- **Deshacer (Ctrl+Z)** y **rehacer** (`Ctrl+Shift+Z` / `Ctrl+Y`), con una pila de 50 pasos. Rehacer cubre copiar, mover, renombrar y papelera; cualquier acción nueva vacía la pila de rehacer. Comprueba la identidad y los metadatos del árbol afectado antes de revertir copiar, mover, renombrar y crear carpetas:
   - papelera → restaura desde la papelera.
   - mover/cortar → lo devuelve a su sitio.
   - renombrar → recupera el nombre anterior.
@@ -69,6 +74,8 @@ Atajos en Linux:
 | `Alt+↑` | subir |
 | `Ctrl+C` `Ctrl+X` `Ctrl+V` | copiar / cortar / pegar |
 | `Ctrl+Z` | deshacer (hasta 50 pasos) |
+| `Ctrl+Shift+Z` / `Ctrl+Y` | rehacer |
+| `Ctrl+Shift+F` | buscar en subcarpetas |
 | `Ctrl+A` · `Shift+↑↓` · Ctrl/Shift+clic | seleccionar |
 | `F2` | renombrar (`⏎` confirma, `Esc` cancela) |
 | `Supr` | mover a la papelera |
@@ -317,16 +324,13 @@ Lee el endpoint, las claves y la CA de `~/.aws/emulator/9297/` (otro directorio 
 
 No incluye todavía:
 
-- iconos por MIME
-- miniaturas
-- rehacer (Ctrl+Shift+Z) y vista de la papelera
-- diálogo de conflictos: ahora siempre se renombra automáticamente
-- porcentaje total de las copias (ya se muestran bytes copiados y se pueden cancelar)
+- iconos por MIME (ahora por extensión) y miniaturas
+- fusionar carpetas al reemplazar (reemplazar manda la carpeta existente entera a la papelera)
+- rehacer de carpetas y archivos nuevos, de pegar reemplazando y de S3
 - copiar entre conexiones S3 distintas
-- el campo de renombrado no soporta IME ni selección con ratón
-- DnD
+- selección con ratón en los campos de texto. El IME funciona, pero el texto en composición no se subraya y la ventana de candidatos sale bajo el campo, no bajo el cursor
+- búsqueda por contenido
 - pestañas
-- búsqueda
 
 ## Licencia
 

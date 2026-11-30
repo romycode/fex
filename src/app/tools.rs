@@ -5,14 +5,30 @@
 use std::{
     io,
     path::PathBuf,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
 use futures::channel::oneshot;
-use gpui::{ClipboardItem, Context, ScrollStrategy};
+use gpui::{AppContext, ClipboardItem, Context, ScrollStrategy};
 
-use super::{Explorer, Find, Modal, Properties, jobs::Notice};
+#[cfg(target_os = "linux")]
+use super::TrashView;
+use super::{Explorer, Find, Modal, Properties, Search, jobs::Notice};
 use crate::{backend::Item, find, input::LineInput, launch, properties};
+
+enum SearchMessage {
+    Batch(Vec<crate::search::Hit>),
+    /// Se descartan los resultados recibidos (el índice se desbordó y se recorre el disco).
+    Reset,
+    Done,
+    /// macOS: Spotlight no indexa esta carpeta.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NoSpotlight,
+}
 
 impl Explorer {
     /// Ejecuta `work` en un hilo propio (puede esperar a otro proceso) y avisa si falla.
@@ -149,6 +165,220 @@ impl Explorer {
         });
         self.modal = Modal::Properties(Properties { paths, single, totals: None, cancel, _task: Some(task) });
         cx.notify();
+    }
+
+    // ------------------------------------------------------- buscar dentro ----
+
+    /// Abre la búsqueda recursiva en la carpeta actual. El índice en memoria empieza a llenarse
+    /// ya, mientras se escribe (en macOS, solo si Spotlight no sirve).
+    pub fn start_search(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        let index = (!cfg!(target_os = "macos")).then(|| crate::search::Index::build(self.cwd.clone(), self.show_hidden));
+        self.modal = Modal::Search(Search {
+            input: LineInput::new(String::new(), 0),
+            root: self.cwd.clone(),
+            hits: Vec::new(),
+            selected: 0,
+            running: false,
+            truncated: false,
+            index,
+            no_spotlight: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+            _task: None,
+        });
+        cx.notify();
+    }
+
+    /// Lo escrito cambió: corta la consulta anterior y lanza otra. Con índice, cada tecla solo
+    /// filtra memoria; sin él (o desbordado) se recorre el disco tras una pausa corta.
+    pub(super) fn search_changed(&mut self, cx: &mut Context<Self>) {
+        let show_hidden = self.show_hidden;
+        let Modal::Search(state) = &mut self.modal else { return };
+        state.cancel.store(true, Ordering::Relaxed);
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.cancel = cancel.clone();
+        state.hits.clear();
+        state.selected = 0;
+        state.truncated = false;
+        let query = state.input.text.clone();
+        state.running = !crate::search::terms(&query).is_empty();
+        if !state.running {
+            state._task = None;
+            return;
+        }
+        let root = state.root.clone();
+        let index = state.index.clone();
+        let use_spotlight = cfg!(target_os = "macos") && !state.no_spotlight;
+        // Recorrer el disco por cada tecla es caro: se espera a que se deje de escribir.
+        let pause = index.as_ref().is_none_or(|index| index.overflowed()) && !use_spotlight;
+        state._task = Some(cx.spawn(async move |this, cx| {
+            if pause {
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+            }
+            let (tx, mut rx) = futures::channel::mpsc::unbounded();
+            {
+                let cancel = cancel.clone();
+                // Hilo propio: recorrer un disco entero no debe ocupar los hilos de listado.
+                std::thread::spawn(move || {
+                    let send = |batch| tx.unbounded_send(SearchMessage::Batch(batch)).is_ok();
+                    #[cfg(target_os = "macos")]
+                    if use_spotlight {
+                        if crate::search::spotlight(&root, &query, show_hidden, &cancel, send).is_some() {
+                            let _ = tx.unbounded_send(SearchMessage::Done);
+                            return;
+                        }
+                        let _ = tx.unbounded_send(SearchMessage::NoSpotlight);
+                        return;
+                    }
+                    let _ = use_spotlight;
+                    let indexed = index.map(|index| index.query(&query, &cancel, send));
+                    if matches!(indexed, None | Some(crate::search::Outcome::Overflow)) {
+                        // Sin índice o demasiado grande: al disco, desde cero.
+                        let _ = tx.unbounded_send(SearchMessage::Reset);
+                        crate::search::search(&root, &query, show_hidden, &cancel, |batch| {
+                            tx.unbounded_send(SearchMessage::Batch(batch)).is_ok()
+                        });
+                    }
+                    let _ = tx.unbounded_send(SearchMessage::Done);
+                });
+            }
+            while let Some(message) = futures::StreamExt::next(&mut rx).await {
+                let alive = this
+                    .update(cx, |this, cx| {
+                        let Modal::Search(state) = &mut this.modal else { return false };
+                        if !Arc::ptr_eq(&state.cancel, &cancel) {
+                            return false;
+                        }
+                        match message {
+                            SearchMessage::Batch(batch) => state.hits.extend(batch),
+                            SearchMessage::Reset => state.hits.clear(),
+                            SearchMessage::Done => {
+                                state.running = false;
+                                state.truncated = state.hits.len() >= crate::search::MAX_RESULTS;
+                            }
+                            SearchMessage::NoSpotlight => {
+                                // Volumen sin Spotlight: índice propio y se repite la consulta.
+                                state.no_spotlight = true;
+                                state.index = Some(crate::search::Index::build(state.root.clone(), show_hidden));
+                                this.search_changed(cx);
+                                return false;
+                            }
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    cancel.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+        }));
+    }
+
+    pub(super) fn search_move(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Modal::Search(state) = &mut self.modal {
+            let last = state.hits.len().saturating_sub(1) as isize;
+            state.selected = (state.selected as isize + delta).clamp(0, last.max(0)) as usize;
+            cx.notify();
+        }
+    }
+
+    /// Va al resultado: una carpeta se abre; un fichero queda seleccionado en la suya.
+    pub fn open_search_hit(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        let Modal::Search(state) = &self.modal else { return };
+        let Some(hit) = state.hits.get(index.unwrap_or(state.selected)) else { return };
+        let (path, is_dir) = (hit.path.clone(), hit.is_dir);
+        self.modal = Modal::None;
+        if is_dir {
+            self.navigate(path, None, cx);
+        } else if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            self.navigate(parent.to_path_buf(), Some(name.to_os_string()), cx);
+        }
+    }
+
+    // ---------------------------------------------------------- papelera ----
+
+    /// Linux: lista la papelera en una ventana. macOS: la papelera es una carpeta y se abre.
+    pub fn show_trash(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        #[cfg(target_os = "macos")]
+        if let Some(home) = self.home.clone() {
+            self.navigate(home.join(".Trash"), None, cx);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.modal = Modal::Trash(TrashView { entries: None, selected: 0, confirm_empty: false });
+            let task = cx.background_spawn(async { crate::trash_view::list() });
+            cx.spawn(async move |this, cx| {
+                let entries = task.await;
+                this.update(cx, |this, cx| {
+                    if let Modal::Trash(view) = &mut this.modal {
+                        view.entries = Some(entries);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+            cx.notify();
+        }
+    }
+
+    pub fn select_trash_entry(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Modal::Trash(view) = &mut self.modal {
+            view.selected = index;
+            view.confirm_empty = false;
+            cx.notify();
+        }
+    }
+
+    /// Devuelve el elemento elegido a su sitio y va a esa carpeta con él seleccionado.
+    pub fn restore_from_trash(&mut self, cx: &mut Context<Self>) {
+        let Modal::Trash(view) = &self.modal else { return };
+        let Some(Ok(entries)) = &view.entries else { return };
+        let Some(entry) = entries.get(view.selected).cloned() else { return };
+        if !self.can_start_job() {
+            return;
+        }
+        self.modal = Modal::None;
+        if let Some(parent) = entry.original.parent().filter(|parent| parent.is_dir()) {
+            self.navigate(parent.to_path_buf(), None, cx);
+        }
+        self.run_job(
+            super::jobs::Job::Undo(crate::undo::UndoKind::Trash),
+            1,
+            async move { crate::trash_view::restore(std::slice::from_ref(&entry)) },
+            |_| None,
+            cx,
+        );
+    }
+
+    /// "Vaciar papelera": la primera vez pide confirmación; la segunda borra para siempre.
+    pub fn empty_trash(&mut self, cx: &mut Context<Self>) {
+        let Modal::Trash(view) = &mut self.modal else { return };
+        let Some(Ok(entries)) = &view.entries else { return };
+        if entries.is_empty() || !self.jobs.busy.is_empty() {
+            return;
+        }
+        if !view.confirm_empty {
+            view.confirm_empty = true;
+            cx.notify();
+            return;
+        }
+        let entries = entries.clone();
+        self.modal = Modal::None;
+        let n = entries.len();
+        self.run_job(
+            super::jobs::Job::Op(crate::ops::Op::Delete),
+            n,
+            async move { crate::trash_view::purge(&entries) },
+            |_| None,
+            cx,
+        );
     }
 
     // ------------------------------------------------------------- buscar ----

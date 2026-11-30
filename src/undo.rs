@@ -48,6 +48,18 @@ pub enum Undo {
     Trash {
         paths: Vec<Trashed>,
     },
+    /// Inversa de un deshacer (para rehacer, y al revés). Conserva el tipo de la acción
+    /// original para que los avisos sigan diciendo "copiar", "mover"…
+    Kind {
+        kind: UndoKind,
+        action: Box<Undo>,
+    },
+    /// Dos pasos que se deshacen juntos, `first` antes que `then`. Pegar reemplazando:
+    /// primero se quita lo pegado y después vuelve de la papelera lo reemplazado.
+    Then {
+        first: Box<Undo>,
+        then: Box<Undo>,
+    },
     /// Escritura en S3. Lleva los ETags: solo se toca lo que no haya cambiado.
     S3 {
         kind: UndoKind,
@@ -59,6 +71,8 @@ impl Undo {
     pub fn kind(&self) -> UndoKind {
         match self {
             Undo::Guarded { action, .. } => action.kind(),
+            Undo::Then { first, .. } => first.kind(),
+            Undo::Kind { kind, .. } => *kind,
             Undo::Copy { .. } => UndoKind::Copy,
             Undo::Move { .. } => UndoKind::Move,
             Undo::Rename { .. } => UndoKind::Rename,
@@ -75,6 +89,10 @@ impl Undo {
             Undo::Move { pairs } => pairs.iter().map(|(_, path)| path.clone()).collect(),
             Undo::Rename { dir, to, .. } => vec![dir.join(to)],
             Undo::NewFolder { path } | Undo::NewFile { path } => vec![path.clone()],
+            Undo::Kind { kind, action } => return Ok(Undo::Kind { kind: *kind, action: Box::new(action.clone().guard()?) }),
+            Undo::Then { first, then } => {
+                return Ok(Undo::Then { first: Box::new((**first).clone().guard()?), then: Box::new((**then).clone().guard()?) });
+            }
             Undo::Trash { .. } | Undo::Guarded { .. } | Undo::S3 { .. } => return Ok(self),
         };
         let snapshots =
@@ -93,6 +111,34 @@ impl Undo {
         }
     }
 
+    /// Lo que deshace lo que acaba de hacer `revert` (con éxito): rehacer tras deshacer, y
+    /// deshacer otra vez tras rehacer. `None` si falló algo o no tiene inversa (carpetas y
+    /// ficheros nuevos, pegar reemplazando, S3).
+    pub fn inverse(&self, report: &Report) -> Option<Undo> {
+        if !report.errors.is_empty() || report.done == 0 {
+            return None;
+        }
+        let action = self.raw_inverse(report)?;
+        Some(Undo::Kind { kind: self.kind(), action: Box::new(action) })
+    }
+
+    fn raw_inverse(&self, report: &Report) -> Option<Undo> {
+        match self {
+            Undo::Guarded { action, .. } | Undo::Kind { action, .. } => action.raw_inverse(report),
+            // Se mandó a la papelera: la inversa la saca de ahí.
+            Undo::Copy { .. } => (!report.trashed.is_empty()).then(|| Undo::Trash { paths: report.trashed.clone() }),
+            // Volvió de la papelera: la inversa la devuelve (mandarla a la papelera = `Copy`).
+            Undo::Trash { .. } => {
+                (!report.created_paths.is_empty()).then(|| Undo::Copy { created: report.created_paths.clone() })
+            }
+            Undo::Move { pairs } => {
+                Some(Undo::Move { pairs: pairs.iter().map(|(original, now)| (now.clone(), original.clone())).collect() })
+            }
+            Undo::Rename { dir, from, to } => Some(Undo::Rename { dir: dir.clone(), from: to.clone(), to: from.clone() }),
+            Undo::NewFolder { .. } | Undo::NewFile { .. } | Undo::Then { .. } | Undo::S3 { .. } => None,
+        }
+    }
+
     /// Ejecuta la inversa. Bloqueante: llamar desde background.
     /// `Report::created` lleva los nombres restaurados (para seleccionarlos).
     pub fn revert(self) -> Report {
@@ -108,10 +154,22 @@ impl Undo {
                     return action.revert();
                 }
             }
+            Undo::Kind { action, .. } => return action.revert(),
+            Undo::Then { first, then } => {
+                r = first.revert();
+                // Si quitar lo pegado falló, lo reemplazado no puede volver: su sitio sigue ocupado.
+                if r.errors.is_empty() {
+                    let second = then.revert();
+                    r.done += second.done;
+                    r.created.extend(second.created);
+                    r.created_paths.extend(second.created_paths);
+                    r.errors.extend(second.errors);
+                }
+            }
             Undo::Copy { created } => {
                 let present: Vec<PathBuf> = created.into_iter().filter(|p| exists(p)).collect();
+                // `trashed` se conserva: rehacer la copia la saca de la papelera.
                 r = ops::trash(&present);
-                r.trashed.clear();
             }
             Undo::Move { pairs } => {
                 for (orig, now) in pairs {
@@ -214,6 +272,36 @@ mod tests {
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn move_and_rename_can_be_redone_and_undone_again() {
+        let t = tmp("redo");
+        fs::create_dir_all(t.join("a")).unwrap();
+        fs::create_dir_all(t.join("b")).unwrap();
+        fs::write(t.join("a/f.txt"), "x").unwrap();
+        let rep = paste(&[t.join("a/f.txt")], &t.join("b"), Op::Move, "copia");
+        let undo = Undo::Move { pairs: rep.pairs }.guard().unwrap();
+
+        let r = undo.clone().revert();
+        assert!(t.join("a/f.txt").exists());
+        let redo = undo.inverse(&r).unwrap().guard().unwrap();
+        assert!(matches!(redo.kind(), UndoKind::Move));
+
+        let r = redo.clone().revert();
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        assert!(t.join("b/f.txt").exists() && !t.join("a/f.txt").exists());
+        let again = redo.inverse(&r).unwrap().guard().unwrap();
+        again.revert();
+        assert!(t.join("a/f.txt").exists() && !t.join("b/f.txt").exists());
+
+        rename(&t.join("a"), "f.txt".as_ref(), "g.txt").unwrap();
+        let undo = Undo::Rename { dir: t.join("a"), from: "f.txt".into(), to: "g.txt".into() };
+        let r = undo.clone().revert();
+        assert!(t.join("a/f.txt").exists());
+        undo.inverse(&r).unwrap().revert();
+        assert!(t.join("a/g.txt").exists() && !t.join("a/f.txt").exists());
+        fs::remove_dir_all(&t).unwrap();
     }
 
     #[test]

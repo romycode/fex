@@ -27,8 +27,11 @@ mod ops;
 mod properties;
 mod s3;
 mod safe_fs;
+mod search;
 mod sidebar;
 mod theme;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod trash_view;
 mod undo;
 mod watch;
 
@@ -92,6 +95,14 @@ fn main() {
     for a in std::env::args_os().skip(1) {
         match a.to_str().unwrap_or("") {
             "--bench" => bench_mode = true,
+            "--bench-search" => {
+                // fex --bench-search DIR CONSULTA…
+                let mut rest = std::env::args_os().skip_while(|arg| arg != "--bench-search").skip(1);
+                let dir = rest.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+                let queries: Vec<String> = rest.map(|arg| arg.to_string_lossy().into_owned()).collect();
+                search::bench(&dir, &queries);
+                return;
+            }
             "--list-commands" => {
                 // Plantilla del fichero `keymap`: todos los comandos con sus atajos por defecto.
                 if let Ok(path) = config::file(app::bindings::FILE_NAME) {

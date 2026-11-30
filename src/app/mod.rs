@@ -11,6 +11,8 @@
 pub mod bindings;
 pub mod commands;
 pub mod connection_form;
+mod dnd;
+mod ime;
 mod file_ops;
 mod jobs;
 mod navigation;
@@ -91,6 +93,45 @@ pub struct Find {
     pub missing: bool,
 }
 
+/// Filas visibles en la búsqueda recursiva.
+pub const SEARCH_ROWS: usize = 14;
+
+/// Búsqueda recursiva por nombre bajo `root` (`Ctrl+Shift+F`). Los resultados llegan por lotes.
+pub struct Search {
+    pub input: LineInput,
+    pub root: PathBuf,
+    pub hits: Vec<crate::search::Hit>,
+    pub selected: usize,
+    pub running: bool,
+    /// Se llegó al tope de resultados.
+    pub truncated: bool,
+    /// Nombres bajo `root` en memoria; se llena al abrir la búsqueda. `None` en macOS mientras
+    /// Spotlight sirva.
+    pub index: Option<std::sync::Arc<crate::search::Index>>,
+    /// macOS: Spotlight no sirve para esta carpeta (volumen sin indexar).
+    pub no_spotlight: bool,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    _task: Option<Task<()>>,
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(index) = &self.index {
+            index.cancel();
+        }
+    }
+}
+
+/// Contenido de la papelera (Linux).
+pub struct TrashView {
+    /// `None` mientras se lee.
+    pub entries: Option<Result<Vec<crate::trash_view::Entry>, String>>,
+    pub selected: usize,
+    /// Se pulsó "Vaciar": el siguiente clic (o `Enter`) lo confirma.
+    pub confirm_empty: bool,
+}
+
 /// Ventana de propiedades de una selección local.
 pub struct Properties {
     pub paths: Vec<PathBuf>,
@@ -109,6 +150,14 @@ impl Drop for Properties {
     }
 }
 
+pub struct Conflict {
+    pub sources: Vec<PathBuf>,
+    /// (origen, ruta ocupada en el destino)
+    pub taken: Vec<(PathBuf, PathBuf)>,
+    pub dest: PathBuf,
+    pub op: Op,
+}
+
 /// Lo que captura el teclado. Solo puede haber uno a la vez: el tipo impide estados imposibles
 /// como renombrar con el diálogo de borrado abierto.
 #[derive(Default)]
@@ -119,8 +168,12 @@ pub enum Modal {
     Location(LocationInput),
     Palette(Palette),
     Find(Find),
+    Search(Search),
+    Trash(TrashView),
     Properties(Properties),
     ConfirmDelete(Vec<Item>),
+    /// Pegar con nombres ocupados en el destino: reemplazar, omitir o mantener ambos.
+    Conflict(Conflict),
     /// Añadir o editar una conexión S3.
     Connection(connection_form::ConnectionForm),
     Errors(Vec<String>),
@@ -138,7 +191,11 @@ pub struct Places {
     /// `None` hasta cargarlas del disco.
     pub pins: Option<Vec<PathBuf>>,
     pub disks: Vec<PathBuf>,
+    /// Los de `disks` que muestran el botón de expulsar (extraíbles o montados por el escritorio).
+    pub ejectable: Vec<PathBuf>,
     pub pin_busy: bool,
+    /// Disco que se está expulsando (un solo a la vez).
+    pub ejecting: Option<PathBuf>,
 }
 
 pub struct Explorer {
@@ -230,13 +287,21 @@ impl Explorer {
                 return;
             }
             loop {
-                let disks = cx.background_spawn(async { sidebar::mounted_disks() }).await;
+                let disks = cx
+                    .background_spawn(async {
+                        sidebar::mounted_disks().map(|disks| {
+                            let ejectable = sidebar::ejectable(&disks);
+                            (disks, ejectable)
+                        })
+                    })
+                    .await;
                 if this
                     .update(cx, |this, cx| {
-                        if let Ok(disks) = disks
-                            && this.places.disks != disks
+                        if let Ok((disks, ejectable)) = disks
+                            && (this.places.disks != disks || this.places.ejectable != ejectable)
                         {
                             this.places.disks = disks;
+                            this.places.ejectable = ejectable;
                             cx.notify();
                         }
                     })
@@ -268,7 +333,7 @@ impl Explorer {
             background_action: false,
             clip: None,
             pending_rename: None,
-            places: Places { fixed: fs::places(), pins: None, disks: Vec::new(), pin_busy: false },
+            places: Places { fixed: fs::places(), pins: None, disks: Vec::new(), ejectable: Vec::new(), pin_busy: false, ejecting: None },
             s3_connections: Vec::new(),
             jobs: Jobs::default(),
             mode: Mode::System,
@@ -459,6 +524,50 @@ impl Explorer {
         .detach();
     }
 
+    /// Expulsa un disco de la barra lateral. Si estamos dentro, sale antes a la carpeta personal
+    /// (el watcher y los listados no deben retener el montaje).
+    pub fn eject_disk(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.places.ejecting.is_some() {
+            return;
+        }
+        // Una copia o un movimiento en curso puede estar escribiendo en ese disco: desmontar
+        // fallaría con "ocupado" sin explicar por qué.
+        if self.is_busy() {
+            self.set_notice(jobs::Notice::Info(self.lang.t().eject_busy), cx);
+            return;
+        }
+        if self.source.is_local() && self.cwd.starts_with(&path) {
+            let home = self.home.clone().unwrap_or_else(|| PathBuf::from("/"));
+            self.navigate(home, None, cx);
+            self.watcher = None;
+        }
+        self.places.ejecting = Some(path.clone());
+        self.set_notice(jobs::Notice::Info(self.lang.t().ejecting), cx);
+        let task = cx.background_spawn({
+            let path = path.clone();
+            async move { sidebar::eject(&path) }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.places.ejecting = None;
+                match result {
+                    Ok(()) => {
+                        this.places.disks.retain(|disk| disk != &path);
+                        this.set_notice(jobs::Notice::Info(this.lang.t().ejected), cx);
+                    }
+                    Err(error) => {
+                        let message = format!("{}: {error}", this.lang.t().eject_error);
+                        this.set_notice(jobs::Notice::Error(message), cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     // ------------------------------------------------------- selección ----
 
     pub fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
@@ -565,12 +674,26 @@ impl Explorer {
         let command = Platform::CURRENT.command(m);
         let ch = k.key_char.as_deref();
 
+        // En los campos de texto ya se trata cada tecla aquí: que el sistema no la escriba otra
+        // vez por la entrada de texto (IME).
+        if matches!(self.modal, Modal::Rename(_) | Modal::Location(_) | Modal::Palette(_) | Modal::Find(_) | Modal::Search(_)) {
+            cx.stop_propagation();
+        }
         // Lo modal captura el teclado antes que los comandos.
         match &mut self.modal {
             Modal::None => {}
             Modal::Errors(_) => {
                 if key == "escape" || key == "enter" {
                     self.modal = Modal::None;
+                }
+                cx.notify();
+                return;
+            }
+            Modal::Conflict(_) => {
+                match key {
+                    "enter" => self.resolve_conflict(crate::ops::Resolution::KeepBoth, cx),
+                    "escape" => self.modal = Modal::None,
+                    _ => {}
                 }
                 cx.notify();
                 return;
@@ -615,6 +738,41 @@ impl Explorer {
             Modal::Properties(_) => {
                 if key == "escape" || key == "enter" {
                     self.modal = Modal::None;
+                }
+                cx.notify();
+                return;
+            }
+            Modal::Trash(view) => {
+                let count = view.entries.as_ref().and_then(|e| e.as_ref().ok()).map_or(0, Vec::len);
+                match key {
+                    "escape" if view.confirm_empty => view.confirm_empty = false,
+                    "escape" => self.modal = Modal::None,
+                    "down" => view.selected = (view.selected + 1).min(count.saturating_sub(1)),
+                    "up" => view.selected = view.selected.saturating_sub(1),
+                    "enter" if view.confirm_empty => self.empty_trash(cx),
+                    "enter" => self.restore_from_trash(cx),
+                    _ => {}
+                }
+                cx.notify();
+                return;
+            }
+            Modal::Search(search) => {
+                let page = SEARCH_ROWS as isize;
+                match (command, key) {
+                    (_, "down") => self.search_move(1, cx),
+                    (_, "up") => self.search_move(-1, cx),
+                    (_, "pagedown") => self.search_move(page, cx),
+                    (_, "pageup") => self.search_move(-page, cx),
+                    (true, "v") => {
+                        paste_line(&mut search.input, cx);
+                        self.search_changed(cx);
+                    }
+                    (true, "a") => search.input.select_all(),
+                    _ => match search.input.key(key, ch, command || m.control) {
+                        InputResult::Commit => self.open_search_hit(None, cx),
+                        InputResult::Cancel => self.modal = Modal::None,
+                        InputResult::Continue => self.search_changed(cx),
+                    },
                 }
                 cx.notify();
                 return;

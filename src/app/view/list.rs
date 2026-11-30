@@ -4,13 +4,13 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontFeatures, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful,
-    Window, div, prelude::*, px, uniform_list,
+    AnyElement, ClickEvent, Context, Div, ExternalPaths, FontFeatures, FontWeight, MouseButton, MouseDownEvent, SharedString,
+    Stateful, Window, div, prelude::*, px, uniform_list,
 };
 
 use super::{COL_DATE_W, COL_SIZE_W, Explorer, ROW_H, age, file_tile, human_size, placeholder};
 use crate::{
-    app::Modal,
+    app::{Modal, dnd::DraggedItems},
     fs::{Entry, Kind},
     ops::Op,
     theme::{Theme, alpha},
@@ -39,7 +39,7 @@ impl Explorer {
         }
     }
 
-    fn render_name(&self, e: &Entry, is_cut: bool, t: &Theme) -> AnyElement {
+    fn render_name(&self, e: &Entry, is_cut: bool, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if let Modal::Rename(r) = &self.modal
             && r.original == e.name
         {
@@ -64,6 +64,8 @@ impl Explorer {
                 })
                 .child(caret)
                 .child(SharedString::from(post.to_owned()))
+                .relative()
+                .child(crate::app::ime::ime_anchor(self.focus.clone(), cx))
                 .into_any_element();
         }
         div()
@@ -85,6 +87,7 @@ impl Explorer {
         let list_focused =
             window.is_window_active() && self.focus.is_focused(window) && matches!(self.modal, Modal::None);
         let cut = self.clip.as_ref().filter(|c| c.op == Op::Move).map(|c| &c.set);
+        let dragged_selection = self.dragged_selection(t);
         range
             .filter_map(|ix| self.entries.get(ix).map(|e| (ix, e)))
             .map(|(ix, e)| {
@@ -112,8 +115,30 @@ impl Explorer {
                             cx.stop_propagation();
                         }),
                     )
+                    .when_some(self.dragged_for(ix, dragged_selection.as_ref(), t), |d, value| {
+                        d.on_drag(value, |value: &DraggedItems, _, _, cx| cx.new(|_| value.clone()))
+                            .external_drag_payload(|value: &DraggedItems, _, _| value.external_payload())
+                    })
+                    // Soltar sobre una carpeta: dentro de ella.
+                    .when_some(e.kind.is_dir().then(|| self.source.child(e)).flatten(), |d, dest| {
+                        let (over, can, drop, external) = (dest.clone(), dest.clone(), dest.clone(), dest);
+                        let (accent, highlight) = (t.accent, t.selection);
+                        d.drag_over::<DraggedItems>(move |style, value, _, _| {
+                            if value.can_drop_into(&over) { style.bg(highlight).border_color(accent) } else { style }
+                        })
+                        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(highlight).border_color(accent))
+                        .can_drop(move |value, _, _| {
+                            value.downcast_ref::<DraggedItems>().is_none_or(|value| value.can_drop_into(&can))
+                        })
+                        .on_drop(cx.listener(move |this, value: &DraggedItems, window, cx| {
+                            this.drop_items(value, drop.clone(), &window.modifiers(), cx)
+                        }))
+                        .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                            this.drop_external(paths, external.clone(), &window.modifiers(), cx)
+                        }))
+                    })
                     .child(file_tile(e, &t).when(is_cut, |d| d.opacity(0.45)))
-                    .child(self.render_name(e, is_cut, &t))
+                    .child(self.render_name(e, is_cut, &t, cx))
                     .child(
                         div()
                             .w(px(COL_SIZE_W))

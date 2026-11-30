@@ -132,6 +132,10 @@ pub static COMMANDS: &[Command] = &[
         .keys(&["f4"])
         .when(|e| e.source.is_local()),
     cmd("view.find", |s| s.find, |e, cx| e.start_find(cx)).icon(Icon::Search).keys(&["mod-f", "/"]).when(has_entries),
+    cmd("view.search", |s| s.search, |e, cx| e.start_search(cx))
+        .icon(Icon::Search)
+        .keys(&["mod-shift-f"])
+        .when(|e| e.source.is_local()),
     cmd("nav.location", |s| s.go_to, |e, cx| e.edit_location(cx)).icon(Icon::Folder).keys(&["mod-l"]).when(|e| e.source.is_local()),
     cmd("nav.s3", |s| s.s3_browse, |e, cx| e.browse_s3(cx)).icon(Icon::Globe),
     cmd("s3.add", |s| s.s3_add, |e, cx| e.add_connection(cx)).icon(Icon::Plus),
@@ -216,6 +220,11 @@ pub static COMMANDS: &[Command] = &[
         .icon(Icon::Undo)
         .keys(&["mod-z"])
         .when(|e| e.can_start_job() && !e.jobs.undo.is_empty()),
+    cmd("view.trash", |s| s.show_trash, |e, cx| e.show_trash(cx)).icon(Icon::Trash),
+    cmd("file.redo", |s| s.redo, |e, cx| e.redo_last(cx))
+        .icon(Icon::Redo)
+        .keys(&["mod-shift-z", "linux:mod-y"])
+        .when(|e| e.can_start_job() && !e.jobs.redo.is_empty()),
     cmd("file.download", |s| s.download, |e, cx| e.download_selection(cx))
         .icon(Icon::Download)
         .keys(&["mod-d"])
@@ -267,6 +276,7 @@ pub static ITEM_MENU: &[MenuItem] = &[
 /// Menú al hacer clic derecho en una zona vacía.
 pub static BACKGROUND_MENU: &[MenuItem] = &[
     Cmd("file.undo"),
+    Cmd("file.redo"),
     Separator,
     Cmd("file.paste"),
     Cmd("file.new_folder"),

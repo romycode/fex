@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{ClickEvent, Context, Div, ExternalPaths, FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
 
 use super::{Explorer, SIDEBAR_W, heading, icon_button};
 use crate::{
-    app::commands,
+    app::{commands, dnd::DraggedItems},
     backend::Location,
     icons::Icon,
     theme::Theme,
@@ -25,6 +25,7 @@ impl Explorer {
             .filter(|(_, path)| self.cwd.starts_with(path) && (path.as_path() != Path::new("/") || &self.cwd == *path))
             .max_by_key(|(_, path)| path.as_os_str().len());
 
+        let (highlight, text) = (t.selection, t.text);
         let row = |section, i, path: &PathBuf, label: SharedString, icon: Icon, cx: &mut Context<Self>| {
             let active = self.source.is_local() && current == Some((section, path));
             let target = path.clone();
@@ -48,6 +49,24 @@ impl Explorer {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.navigate(target.clone(), None, cx);
                 }))
+                // Soltar archivos en un lugar, una carpeta fijada o un disco.
+                .drag_over::<DraggedItems>({
+                    let dest = Location::Local(path.clone());
+                    move |style, value, _, _| {
+                        if value.can_drop_into(&dest) { style.bg(highlight).text_color(text) } else { style }
+                    }
+                })
+                .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(highlight).text_color(text))
+                .on_drop(cx.listener({
+                    let dest = Location::Local(path.clone());
+                    move |this, value: &DraggedItems, window, cx| this.drop_items(value, dest.clone(), &window.modifiers(), cx)
+                }))
+                .on_drop(cx.listener({
+                    let dest = Location::Local(path.clone());
+                    move |this, paths: &ExternalPaths, window, cx| {
+                        this.drop_external(paths, dest.clone(), &window.modifiers(), cx)
+                    }
+                }))
                 .child(icon.el(15.).text_color(if active { t.accent } else { t.faint }))
                 .child(div().min_w_0().truncate().child(label))
         };
@@ -62,6 +81,22 @@ impl Explorer {
             .enumerate()
             .map(|(i, place)| row("place", i, &place.path, place.id.label(s).into(), place.icon, cx))
             .collect::<Vec<_>>();
+        let trash_row = div()
+            .id("trash")
+            .role(Role::Button)
+            .aria_label(s.show_trash)
+            .h(px(34.))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2p5()
+            .rounded_lg()
+            .cursor_pointer()
+            .text_color(t.muted)
+            .hover(|d| d.bg(t.hover))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_trash(cx)))
+            .child(Icon::Trash.el(15.).text_color(t.faint))
+            .child(div().min_w_0().truncate().child(s.trash_label));
         let pinned = pins
             .iter()
             .enumerate()
@@ -77,7 +112,16 @@ impl Explorer {
             .disks
             .iter()
             .enumerate()
-            .map(|(i, path)| row("disk", i, path, path_label(path), Icon::System, cx))
+            .map(|(i, path)| {
+                let link = row("disk", i, path, path_label(path), Icon::System, cx);
+                let target = path.clone();
+                let busy = self.places.ejecting.as_ref() == Some(path);
+                let eject = self.places.ejectable.contains(path).then(|| {
+                    icon_button(SharedString::from(format!("eject-{i}")), Icon::Eject, s.eject_disk, "", busy, *t)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.eject_disk(target.clone(), cx)))
+                });
+                div().id(SharedString::from(format!("disk-row-{i}"))).flex().items_center().gap_0p5().child(link).children(eject)
+            })
             .collect::<Vec<_>>();
 
         let pin = commands::find("places.pin");
@@ -149,7 +193,7 @@ impl Explorer {
             .px_3()
             .py_3()
             .overflow_y_scroll()
-            .child(div().flex_none().child(heading(s.places, t)).children(fixed))
+            .child(div().flex_none().child(heading(s.places, t)).children(fixed).child(trash_row))
             .child(
                 div()
                     .flex_none()

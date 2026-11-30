@@ -8,7 +8,7 @@ use gpui::{
 
 use super::{Explorer, WINDOW_RADIUS, human_size};
 use crate::{
-    app::{Menu, Modal, Properties, commands},
+    app::{Conflict, Menu, Modal, Properties, TrashView, commands},
     properties::{self, ItemKind},
     backend::Item,
     icons::Icon,
@@ -163,6 +163,53 @@ impl Explorer {
                                     this.confirm_delete(cx);
                                     cx.notify();
                                 })),
+                        ),
+                ),
+        )
+    }
+
+    pub(super) fn render_conflict(&self, conflict: &Conflict, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let s = self.lang.t();
+        let names: Vec<String> = conflict.taken.iter().map(|(_, target)| crate::ops::file_name(target)).collect();
+        let preview = names.iter().take(3).cloned().collect::<Vec<_>>().join(", ") + if names.len() > 3 { ", …" } else { "" };
+        let choose = |resolution| {
+            cx.listener(move |this: &mut Explorer, _: &ClickEvent, _, cx| {
+                this.resolve_conflict(resolution, cx);
+                cx.notify();
+            })
+        };
+        scrim("conflict-scrim", self.framed, t, cx).child(
+            dialog("conflict", t)
+                .w(px(460.))
+                .p_5()
+                .gap_2()
+                .child(
+                    div().flex().items_center().gap_2().child(Icon::Alert.el(18.).text_color(t.accent)).child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(SharedString::from(self.lang.conflict_title(&names))),
+                    ),
+                )
+                .when(names.len() > 1, |d| d.child(div().text_color(t.muted).truncate().child(SharedString::from(preview))))
+                .child(div().text_color(t.muted).child(s.conflict_body))
+                .child(
+                    div()
+                        .pt_3()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(button("conflict-cancel", s.cancel, t).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.modal = Modal::None;
+                            cx.notify();
+                        })))
+                        .child(button("conflict-skip", s.skip, t).on_click(choose(crate::ops::Resolution::Skip)))
+                        .child(button("conflict-replace", s.replace, t).on_click(choose(crate::ops::Resolution::Replace)))
+                        .child(
+                            filled_button("conflict-keep", s.keep_both, t.accent)
+                                .on_click(choose(crate::ops::Resolution::KeepBoth)),
                         ),
                 ),
         )
@@ -327,7 +374,9 @@ impl Explorer {
                     .child(div().bg(t.text_selection).child(SharedString::from(selected_text.to_owned())))
                     .child(div().w(px(1.5)).h(px(18.)).bg(t.accent))
                     .child(SharedString::from(after.to_owned()))
-            });
+            })
+            .relative()
+            .child(crate::app::ime::ime_anchor(self.focus.clone(), cx));
 
         let rows = matches.iter().take(crate::app::PALETTE_ROWS).enumerate().map(|(i, command)| {
             let command = *command;
@@ -381,6 +430,209 @@ impl Explorer {
                         })
                         .children(rows),
                 ),
+        )
+    }
+
+    pub(super) fn render_trash(&self, view: &TrashView, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let s = self.lang.t();
+        let rows_shown = crate::app::SEARCH_ROWS;
+        let body = match &view.entries {
+            None => div().px_3().py_2().text_color(t.faint).child(s.loading).into_any_element(),
+            Some(Err(error)) => div().px_3().py_2().text_color(t.error).child(SharedString::from(error.clone())).into_any_element(),
+            Some(Ok(entries)) if entries.is_empty() => {
+                div().px_3().py_2().text_color(t.faint).child(s.trash_empty).into_any_element()
+            }
+            Some(Ok(entries)) => {
+                let first = view.selected.saturating_sub(rows_shown - 1).min(entries.len().saturating_sub(rows_shown));
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                div()
+                    .flex()
+                    .flex_col()
+                    .children(entries.iter().enumerate().skip(first).take(rows_shown).map(|(i, entry)| {
+                        let active = i == view.selected;
+                        let folder = entry.original.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                        div()
+                            .id(SharedString::from(format!("trash-{i}")))
+                            .h(px(32.))
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .when(active, |d| d.bg(t.selection))
+                            .when(!active, |d| d.hover(|d| d.bg(t.hover)))
+                            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                                this.select_trash_entry(i, cx);
+                                if ev.click_count() >= 2 {
+                                    this.restore_from_trash(cx);
+                                }
+                            }))
+                            .child(Icon::File.el(15.).text_color(t.muted))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w(relative(0.45))
+                                    .truncate()
+                                    .child(SharedString::from(entry.name.to_string_lossy().into_owned())),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(t.faint).child(SharedString::from(folder)))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .text_color(t.faint)
+                                    .child(SharedString::from(self.lang.age((now - entry.deleted).max(0) as u64))),
+                            )
+                    }))
+                    .into_any_element()
+            }
+        };
+        let has_items = matches!(&view.entries, Some(Ok(entries)) if !entries.is_empty());
+        scrim("trash-scrim", self.framed, t, cx).items_start().pt(px(72.)).child(
+            dialog("trash", t)
+                .w(px(640.))
+                .max_w(relative(0.9))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h(px(40.))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .border_b_1()
+                        .border_color(t.border)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(Icon::Trash.el(14.).text_color(t.muted))
+                        .child(s.show_trash),
+                )
+                .child(div().p_1().child(body))
+                .child(
+                    div()
+                        .p_3()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .border_t_1()
+                        .border_color(t.border)
+                        .child(button("trash-close", s.cancel, t).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.modal = Modal::None;
+                            cx.notify();
+                        })))
+                        .when(has_items, |d| {
+                            d.child(
+                                filled_button(
+                                    "trash-empty",
+                                    if view.confirm_empty { s.confirm_empty_trash } else { s.empty_trash },
+                                    t.danger_bg,
+                                )
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.empty_trash(cx))),
+                            )
+                            .child(
+                                filled_button("trash-restore", s.restore, t.accent)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.restore_from_trash(cx))),
+                            )
+                        }),
+                ),
+        )
+    }
+
+    pub(super) fn render_search(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let s = self.lang.t();
+        let Modal::Search(search) = &self.modal else { unreachable!("solo se pinta con la búsqueda abierta") };
+        let (before, selected_text, after) = search.input.parts();
+        let field = div()
+            .h(px(40.))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .border_b_1()
+            .border_color(t.border)
+            .child(Icon::Search.el(14.).text_color(t.muted))
+            .when(search.input.text.is_empty(), |d| {
+                d.child(div().w(px(1.5)).h(px(18.)).bg(t.accent))
+                    .child(div().min_w_0().truncate().text_color(t.faint).child(s.search_placeholder))
+            })
+            .when(!search.input.text.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(SharedString::from(before.to_owned()))
+                        .child(div().bg(t.text_selection).child(SharedString::from(selected_text.to_owned())))
+                        .child(div().w(px(1.5)).h(px(18.)).bg(t.accent))
+                        .child(SharedString::from(after.to_owned())),
+                )
+            })
+            .relative()
+            .child(crate::app::ime::ime_anchor(self.focus.clone(), cx));
+
+        // Ventana de filas alrededor de la seleccionada.
+        let rows_shown = crate::app::SEARCH_ROWS;
+        let first = search.selected.saturating_sub(rows_shown - 1).min(search.hits.len().saturating_sub(rows_shown));
+        let root = search.root.clone();
+        let rows = search.hits.iter().enumerate().skip(first).take(rows_shown).map(|(i, hit)| {
+            let active = i == search.selected;
+            let name = crate::ops::file_name(&hit.path);
+            let folder = hit
+                .path
+                .parent()
+                .map(|parent| parent.strip_prefix(&root).unwrap_or(parent).display().to_string())
+                .filter(|folder| !folder.is_empty())
+                .unwrap_or_else(|| ".".into());
+            div()
+                .id(SharedString::from(format!("search-{i}")))
+                .h(px(32.))
+                .px_3()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .rounded_md()
+                .cursor_pointer()
+                .when(active, |d| d.bg(t.selection))
+                .when(!active, |d| d.hover(|d| d.bg(t.hover)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_search_hit(Some(i), cx)))
+                .child(
+                    (if hit.is_dir { Icon::Folder } else { Icon::File })
+                        .el(15.)
+                        .text_color(if hit.is_dir { t.accent } else { t.muted }),
+                )
+                .child(div().flex_none().max_w(relative(0.5)).truncate().child(SharedString::from(name)))
+                .child(div().flex_1().min_w_0().truncate().text_xs().text_color(t.faint).child(SharedString::from(folder)))
+        });
+
+        let footer = match (search.running, search.hits.len(), search.truncated) {
+            (true, n, _) => Some(format!("{} {n}", s.searching)),
+            (false, 0, _) if !search.input.text.trim().is_empty() => Some(s.no_results.to_string()),
+            (false, n, true) => Some(format!("{n} · {}", s.more_results)),
+            (false, n, false) if n > 0 => Some(format!("{n} {}", self.lang.items(n))),
+            _ => None,
+        };
+
+        scrim("search-scrim", self.framed, t, cx).items_start().pt(px(72.)).child(
+            dialog("search", t)
+                .w(px(640.))
+                .max_w(relative(0.9))
+                .overflow_hidden()
+                .child(field)
+                .child(div().p_1().flex().flex_col().children(rows))
+                .children(footer.map(|text| {
+                    div()
+                        .px_3()
+                        .py_1p5()
+                        .border_t_1()
+                        .border_color(t.border)
+                        .text_xs()
+                        .text_color(t.faint)
+                        .child(SharedString::from(text))
+                })),
         )
     }
 }

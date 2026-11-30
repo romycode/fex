@@ -18,17 +18,42 @@ use std::{
 #[derive(Clone, Default, Debug)]
 pub struct Progress {
     pub bytes: Arc<AtomicU64>,
+    /// Bytes previstos en total; 0 = desconocido (solo se muestran los copiados).
+    pub total: Arc<AtomicU64>,
     cancelled: Arc<AtomicBool>,
 }
 
 impl Progress {
     pub fn reset(&self) {
         self.bytes.store(0, Ordering::Relaxed);
+        self.total.store(0, Ordering::Relaxed);
         self.cancelled.store(false, Ordering::Relaxed);
     }
 
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    /// Bandera de cancelación para recorridos que no conocen `Progress`.
+    pub fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancelled
+    }
+
+    /// Bytes que moverá una copia o un movimiento de `srcs` a `dest`. Un movimiento dentro del
+    /// mismo sistema de ficheros es un `rename(2)` y no copia nada. `None` si se canceló.
+    pub fn bytes_to_transfer(srcs: &[PathBuf], dest: Option<&Path>, op: Op, cancel: &AtomicBool) -> Option<u64> {
+        use std::os::unix::fs::MetadataExt;
+        let dest_dev = dest.and_then(|dir| fs::metadata(dir).ok()).map(|meta| meta.dev());
+        let copied: Vec<PathBuf> = srcs
+            .iter()
+            .filter(|src| {
+                op == Op::Copy
+                    || dest_dev.is_none()
+                    || fs::symlink_metadata(src).map(|meta| Some(meta.dev()) != dest_dev).unwrap_or(false)
+            })
+            .cloned()
+            .collect();
+        crate::properties::totals(&copied, cancel).map(|totals| totals.bytes)
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -267,6 +292,30 @@ fn move_with_progress(src: &Path, dst: &Path, progress: Option<&Progress>) -> io
 pub fn remove_any(p: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(p)?;
     if meta.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }
+}
+
+/// Qué hacer con los elementos cuyo nombre ya existe en el destino.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    /// Lo existente va a la papelera y se pega lo nuevo (nunca se sobrescribe en sitio).
+    Replace,
+    /// No se pegan.
+    Skip,
+    /// Se pegan con otro nombre ("x (2).txt"), como hasta ahora.
+    KeepBoth,
+}
+
+/// Orígenes de `srcs` cuyo nombre ya está ocupado en `dest`, con la ruta ocupada.
+/// No cuentan pegar en la misma carpeta (eso es duplicar) ni un destino que contiene el
+/// propio origen (reemplazarlo lo borraría): esos siempre se renombran.
+pub fn conflicts(srcs: &[PathBuf], dest: &Path) -> Vec<(PathBuf, PathBuf)> {
+    srcs.iter()
+        .filter(|src| src.parent() != Some(dest))
+        .filter_map(|src| {
+            let target = dest.join(src.file_name()?);
+            (exists(&target) && !src.starts_with(&target)).then_some((src.clone(), target))
+        })
+        .collect()
 }
 
 /// Copia o mueve `srcs` dentro de `dest`.
@@ -548,6 +597,23 @@ mod tests {
         assert_eq!(fs::read_to_string(c.join("x.txt")).unwrap(), "hola");
         assert_eq!(fs::read_to_string(c.join("sub/y.txt")).unwrap(), "y");
         assert_eq!(fs::read_link(c.join("link")).unwrap(), PathBuf::from("x.txt"));
+    }
+
+    #[test]
+    fn conflicts_skip_same_folder_and_ancestors() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, b) = (root.path().join("a"), root.path().join("b"));
+        fs::create_dir_all(a.join("x")).unwrap();
+        fs::create_dir_all(b.join("x/inner")).unwrap();
+        fs::write(a.join("free.txt"), "").unwrap();
+        fs::write(a.join("taken.txt"), "").unwrap();
+        fs::write(b.join("taken.txt"), "").unwrap();
+        let srcs = [a.join("x"), a.join("free.txt"), a.join("taken.txt"), b.join("x/inner"), b.join("taken.txt")];
+        let found: Vec<_> = conflicts(&srcs, &b).into_iter().map(|(src, _)| src).collect();
+        assert_eq!(found, [a.join("x"), a.join("taken.txt")]);
+        // Pegar b/x/inner/... en b donde b/x es su ancestro: no es conflicto reemplazable.
+        fs::create_dir_all(b.join("x/inner/x")).unwrap();
+        assert!(conflicts(&[b.join("x/inner/x")], &b).is_empty());
     }
 
     #[test]
