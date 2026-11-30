@@ -197,6 +197,16 @@ fn merge(mut a: Report, b: Report) -> Report {
 /// Copia o mueve `items` (de cualquier backend) a `dest`.
 pub async fn paste(items: Vec<Item>, dest: Location, op: Op, label: &'static str, progress: Progress) -> Report {
     let (local, remote) = split(items);
+    // Total para el porcentaje. Con objetos de S3 de origen no se conoce sin listar: solo bytes.
+    if remote.is_empty() {
+        let dir = match &dest {
+            Location::Local(dir) => Some(dir.as_path()),
+            Location::S3(_) => None,
+        };
+        if let Some(total) = Progress::bytes_to_transfer(&local, dir, op, progress.cancel_flag()) {
+            progress.total.store(total, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     let mut report = Report::default();
     match &dest {
         Location::Local(dir) => {
@@ -218,6 +228,30 @@ pub async fn paste(items: Vec<Item>, dest: Location, op: Op, label: &'static str
         }
     }
     report
+}
+
+/// Pegar reemplazando: cada destino ocupado va antes a la papelera (recuperable; nunca se
+/// sobrescribe en sitio). Si no se puede mandar a la papelera, ese elemento no se pega.
+pub async fn replace_and_paste(
+    sources: Vec<PathBuf>,
+    replaced: Vec<(PathBuf, PathBuf)>,
+    dest: PathBuf,
+    op: Op,
+    label: &'static str,
+    progress: Progress,
+) -> Report {
+    let mut trashed = Report::default();
+    let mut skip = Vec::new();
+    for (source, target) in replaced {
+        let report = ops::trash(std::slice::from_ref(&target));
+        if !report.errors.is_empty() {
+            skip.push(source);
+        }
+        trashed = merge(trashed, Report { done: 0, ..report });
+    }
+    let sources: Vec<Item> = sources.into_iter().filter(|source| !skip.contains(source)).map(Item::Local).collect();
+    let pasted = paste(sources, Location::Local(dest), op, label, progress).await;
+    merge(pasted, Report { created: Vec::new(), created_paths: Vec::new(), ..trashed })
 }
 
 /// Borrado permanente.
@@ -289,6 +323,14 @@ pub fn paste_undo(report: &Report, op: Op) -> Option<Undo> {
     if !report.s3_moved.is_empty() {
         return Some(Undo::S3 { kind: UndoKind::Move, change: s3::Change::Moved(report.s3_moved.clone()) });
     }
+    let restore = (!report.trashed.is_empty()).then(|| Undo::Trash { paths: report.trashed.clone() });
+    match (paste_undo_inner(report, op), restore) {
+        (Some(pasted), Some(restore)) => Some(Undo::Then { first: Box::new(pasted), then: Box::new(restore) }),
+        (pasted, restore) => pasted.or(restore),
+    }
+}
+
+fn paste_undo_inner(report: &Report, op: Op) -> Option<Undo> {
     match op {
         // Copias locales y descargas: deshacer = mandar lo creado a la papelera.
         Op::Copy if !report.created_paths.is_empty() => Some(Undo::Copy { created: report.created_paths.clone() }),

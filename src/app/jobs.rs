@@ -22,6 +22,7 @@ const NOTICE_TTL: Duration = Duration::from_secs(5);
 pub enum Job {
     Op(Op),
     Undo(UndoKind),
+    Redo(UndoKind),
     Download,
     /// Fuera de local, crear carpeta y renombrar también van en background.
     NewFolder,
@@ -31,6 +32,7 @@ pub enum Job {
 pub enum Notice {
     Done(Op, usize),
     Undone(UndoKind),
+    Redone(UndoKind),
     Downloaded(usize),
     /// Informativo (gris): "Nada que deshacer".
     Info(&'static str),
@@ -42,16 +44,26 @@ pub struct Jobs {
     /// Trabajos en curso: (id, tipo, nº de elementos).
     pub busy: Vec<(u64, Job, usize)>,
     pub undo: Vec<Undo>,
+    /// Lo deshecho, para rehacer. Cualquier acción nueva lo vacía.
+    pub redo: Vec<Undo>,
     next_id: u64,
     /// Bytes procesados y cancelación del trabajo actual.
     pub progress: ops::Progress,
+    /// Cuándo empezó el trabajo actual (para estimar el tiempo restante).
+    pub started: Option<std::time::Instant>,
     pub retry_paste: Option<ops::Retry>,
     pub notice: Option<Notice>,
     notice_task: Option<Task<()>>,
 }
 
 impl Jobs {
+    /// Acción nueva del usuario: se apila para deshacer y ya no se puede rehacer lo anterior.
     pub fn push_undo(&mut self, u: Undo) {
+        self.redo.clear();
+        self.push_undo_keeping_redo(u);
+    }
+
+    fn push_undo_keeping_redo(&mut self, u: Undo) {
         self.undo.push(u);
         if self.undo.len() > MAX_UNDO {
             self.undo.remove(0);
@@ -114,6 +126,7 @@ impl Explorer {
         let id = self.jobs.next_id;
         self.jobs.next_id += 1;
         self.jobs.progress.reset();
+        self.jobs.started = Some(std::time::Instant::now());
         self.jobs.busy.push((id, job, n));
         self.menu = None;
         cx.notify();
@@ -172,13 +185,23 @@ impl Explorer {
     ) {
         self.jobs.busy.retain(|(i, ..)| *i != id);
         if let Some(u) = undo {
-            self.jobs.push_undo(u);
+            // Deshacer y rehacer se pasan la inversa entre pilas; si fallan, vuelve a la suya
+            // para reintentar.
+            let ok = report.errors.is_empty();
+            match job {
+                Job::Undo(_) if ok => self.jobs.redo.push(u),
+                Job::Undo(_) => self.jobs.push_undo_keeping_redo(u),
+                Job::Redo(_) if ok => self.jobs.push_undo_keeping_redo(u),
+                Job::Redo(_) => self.jobs.redo.push(u),
+                _ => self.jobs.push_undo(u),
+            }
         }
         self.jobs.retry_paste = report.retry.clone();
         if !report.errors.is_empty() {
             let mut details = vec![match job {
                 Job::Op(op) => self.lang.done(op, report.done),
                 Job::Undo(_) => self.lang.t().undo.into(),
+                Job::Redo(_) => self.lang.t().redo.into(),
                 Job::Download => format!("{} {}", report.done, self.lang.t().downloaded),
                 Job::NewFolder => self.lang.t().new_folder.into(),
                 Job::Rename => self.lang.t().rename.into(),
@@ -190,6 +213,7 @@ impl Explorer {
             (false, _) => Some(Notice::Error(self.describe_errors(&report.errors))),
             (true, Job::Op(op)) => Some(Notice::Done(op, report.done)),
             (true, Job::Undo(k)) => Some(Notice::Undone(k)),
+            (true, Job::Redo(k)) => Some(Notice::Redone(k)),
             (true, Job::Download) => Some(Notice::Downloaded(report.done)),
             (true, Job::NewFolder | Job::Rename) => None,
         };
@@ -237,7 +261,34 @@ impl Explorer {
             Job::Undo(kind),
             1,
             async move { u.revert() },
-            move |report| (report.done == 0 && !report.errors.is_empty()).then_some(retry),
+            move |report| match retry.inverse(report) {
+                Some(redo) => Some(redo),
+                None => (report.done == 0 && !report.errors.is_empty()).then_some(retry),
+            },
+            cx,
+        );
+    }
+
+    pub fn redo_last(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        if !self.can_start_job() {
+            return;
+        }
+        let Some(u) = self.jobs.redo.pop() else {
+            self.set_notice(Notice::Info(self.lang.t().nothing_to_redo), cx);
+            return;
+        };
+        self.clip = None;
+        let kind = u.kind();
+        let retry = u.clone();
+        self.run_job(
+            Job::Redo(kind),
+            1,
+            async move { u.revert() },
+            move |report| match retry.inverse(report) {
+                Some(undo) => Some(undo),
+                None => (report.done == 0 && !report.errors.is_empty()).then_some(retry),
+            },
             cx,
         );
     }

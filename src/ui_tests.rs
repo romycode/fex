@@ -510,3 +510,126 @@ fn history_find_new_file_duplicate_and_properties() {
         })
         .unwrap();
 }
+
+#[test]
+fn conflicts_redo_drop_and_search() {
+    let _config = crate::config::test_lock();
+    let folder = tempfile::tempdir().unwrap();
+    let (src, dst) = (folder.path().join("src"), folder.path().join("dst"));
+    std::fs::create_dir_all(src.join("deep/er")).unwrap();
+    std::fs::create_dir(&dst).unwrap();
+    std::fs::write(src.join("a.txt"), "new").unwrap();
+    std::fs::write(src.join("deep/er/needle.md"), "").unwrap();
+    std::fs::write(dst.join("a.txt"), "old").unwrap();
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, dst.clone());
+
+    // Pegar sobre un nombre ocupado pregunta; Enter = mantener ambos.
+    handle.update(&mut app, |explorer, _, cx| {
+        explorer.paste_paths(vec![src.join("a.txt")], dst.clone(), Op::Copy, cx);
+        assert!(matches!(explorer.modal, Modal::Conflict(_)));
+        assert!(explorer.jobs.busy.is_empty());
+    }).unwrap();
+    screenshot(&mut app, handle, "conflict");
+    app.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+        key(window, cx, "enter");
+    }).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert_eq!(std::fs::read_to_string(dst.join("a.txt")).unwrap(), "old");
+    assert_eq!(std::fs::read_to_string(dst.join("a (2).txt")).unwrap(), "new");
+
+    // Omitir no toca nada.
+    handle.update(&mut app, |explorer, _, cx| {
+        explorer.paste_paths(vec![src.join("a.txt")], dst.clone(), Op::Copy, cx);
+        explorer.resolve_conflict(crate::ops::Resolution::Skip, cx);
+        assert!(explorer.jobs.busy.is_empty() && matches!(explorer.modal, Modal::None));
+    }).unwrap();
+
+    // Reemplazar manda lo viejo a la papelera; deshacer lo devuelve.
+    handle.update(&mut app, |explorer, _, cx| {
+        explorer.paste_paths(vec![src.join("a.txt")], dst.clone(), Op::Copy, cx);
+        explorer.resolve_conflict(crate::ops::Resolution::Replace, cx);
+    }).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert_eq!(std::fs::read_to_string(dst.join("a.txt")).unwrap(), "new");
+    handle.update(&mut app, |explorer, _, cx| explorer.undo_last(cx)).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert_eq!(std::fs::read_to_string(dst.join("a.txt")).unwrap(), "old");
+
+    // Mover, deshacer y rehacer.
+    std::fs::write(src.join("m.txt"), "m").unwrap();
+    handle.update(&mut app, |explorer, _, cx| {
+        explorer.paste_paths(vec![src.join("m.txt")], dst.clone(), Op::Move, cx);
+    }).unwrap();
+    wait_for_jobs(&mut app, handle);
+    handle.update(&mut app, |explorer, _, cx| explorer.undo_last(cx)).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(src.join("m.txt").exists() && !dst.join("m.txt").exists());
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "ctrl-shift-z")).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(!src.join("m.txt").exists() && dst.join("m.txt").exists());
+    handle.update(&mut app, |explorer, _, _| {
+        assert!(explorer.jobs.redo.is_empty());
+        assert!(!explorer.jobs.undo.is_empty());
+    }).unwrap();
+
+    // Soltar archivos de otra aplicación en la lista: mismo disco = mover.
+    std::fs::write(src.join("dropped.txt"), "d").unwrap();
+    handle.update(&mut app, |explorer, _, cx| {
+        let paths = gpui::ExternalPaths(vec![src.join("dropped.txt")].into());
+        explorer.drop_external(&paths, explorer.source.clone(), &gpui::Modifiers::default(), cx);
+    }).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(dst.join("dropped.txt").exists() && !src.join("dropped.txt").exists());
+
+    // Buscar en subcarpetas y saltar al resultado.
+    handle.update(&mut app, |explorer, _, cx| {
+        explorer.navigate(src.clone(), None, cx);
+    }).unwrap();
+    app.run_until_parked();
+    app.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+        key(window, cx, "ctrl-shift-f");
+    }).unwrap();
+    // Escribe como lo haría el IME del sistema: "ne" en composición y después confirmado.
+    handle.update(&mut app, |explorer, window, cx| {
+        use gpui::EntityInputHandler;
+        explorer.replace_and_mark_text_in_range(None, "ne", None, window, cx);
+        assert_eq!(explorer.marked_text_range(window, cx), Some(0..2));
+        explorer.replace_text_in_range(None, "need", window, cx);
+        assert_eq!(explorer.marked_text_range(window, cx), None);
+    }).unwrap();
+    // La búsqueda espera 150 ms tras la última tecla (reloj simulado en los tests).
+    app.advance_clock(std::time::Duration::from_millis(200));
+    for _ in 0..300 {
+        app.run_until_parked();
+        let done = handle
+            .update(&mut app, |explorer, _, _| matches!(&explorer.modal, Modal::Search(s) if !s.running && !s.hits.is_empty()))
+            .unwrap();
+        if done {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    handle.update(&mut app, |explorer, _, _| {
+        let Modal::Search(search) = &explorer.modal else { panic!("Ctrl+Shift+F debe abrir la búsqueda") };
+        assert_eq!(search.input.text, "need");
+        assert!(!search.running, "la búsqueda no terminó");
+        assert_eq!(search.hits.len(), 1);
+    }).unwrap();
+    screenshot(&mut app, handle, "search");
+    app.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+        key(window, cx, "enter");
+    }).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |explorer, _, _| {
+        assert_eq!(explorer.cwd, src.join("deep/er"));
+        assert_eq!(explorer.target_paths(), [src.join("deep/er/needle.md")]);
+    }).unwrap();
+}

@@ -97,6 +97,60 @@ fn parse_mounts(contents: &[u8]) -> Vec<PathBuf> {
     disks
 }
 
+/// Expulsa (o desmonta) el volumen montado en `path`. Bloquea: llamar en background.
+///
+/// Linux: `gio mount -e` (lo que hace Nautilus; apaga el USB si puede). Si no hay GIO o no
+/// conoce el montaje, `udisksctl unmount` sobre el dispositivo y, como último recurso,
+/// `umount` (montajes `user` de fstab). Devuelve el error del último intento.
+#[cfg(target_os = "linux")]
+pub fn eject(path: &Path) -> Result<(), String> {
+    let device = fs::read("/proc/self/mountinfo").ok().and_then(|contents| mount_source(&contents, path));
+    let mut attempts: Vec<(&str, Vec<std::ffi::OsString>)> = vec![("gio", vec!["mount".into(), "-e".into(), path.into()])];
+    if let Some(device) = device {
+        attempts.push(("udisksctl", vec!["unmount".into(), "--no-user-interaction".into(), "-b".into(), device.into()]));
+    }
+    attempts.push(("umount", vec![path.into()]));
+    run_first_ok(&attempts)
+}
+
+#[cfg(target_os = "macos")]
+pub fn eject(path: &Path) -> Result<(), String> {
+    run_first_ok(&[("diskutil", vec!["eject".into(), path.into()])])
+}
+
+fn run_first_ok(attempts: &[(&str, Vec<std::ffi::OsString>)]) -> Result<(), String> {
+    let mut last = String::new();
+    for (program, args) in attempts {
+        match std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).output() {
+            Ok(out) if out.status.success() => return Ok(()),
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                last = if stderr.is_empty() { format!("{program}: {}", out.status) } else { stderr };
+            }
+            // Programa no instalado: probar el siguiente sin pisar un error más útil.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if last.is_empty() {
+                    last = format!("{program}: {error}");
+                }
+            }
+            Err(error) => last = format!("{program}: {error}"),
+        }
+    }
+    Err(last)
+}
+
+/// Dispositivo de bloque (`/dev/…`) montado en `target`, si lo hay.
+#[cfg(target_os = "linux")]
+fn mount_source(contents: &[u8], target: &Path) -> Option<PathBuf> {
+    contents.split(|byte| *byte == b'\n').rev().find_map(|line| {
+        let mut fields = line.split(|byte| *byte == b' ');
+        let mount_target = decode_mount_path(fields.nth(4)?);
+        let source = fields.find(|field| *field == b"-").and_then(|_| fields.nth(1))?;
+        (mount_target == target && source.starts_with(b"/dev/"))
+            .then(|| decode_mount_path(source))
+    })
+}
+
 #[cfg(target_os = "linux")]
 fn decode_mount_path(mut encoded: &[u8]) -> PathBuf {
     let mut bytes = Vec::with_capacity(encoded.len());
@@ -144,6 +198,17 @@ mod tests {
                 PathBuf::from("/run/media/me/Shared\\Drive"),
             ]
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn mount_source_finds_the_device_of_a_mount() {
+        let entries = br"1 0 8:1 / / rw - ext4 /dev/sda1 rw
+2 1 8:2 / /media/USB\040Drive rw shared:9 - exfat /dev/sdb1 rw
+3 1 0:2 / /run/media/me/remote rw - fuse.rclone remote rw";
+        assert_eq!(mount_source(entries, Path::new("/media/USB Drive")), Some(PathBuf::from("/dev/sdb1")));
+        assert_eq!(mount_source(entries, Path::new("/run/media/me/remote")), None);
+        assert_eq!(mount_source(entries, Path::new("/nope")), None);
     }
 
     #[test]

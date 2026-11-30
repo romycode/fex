@@ -76,6 +76,8 @@ icons! {
     Check => "check",
     Alert => "alert",
     Undo => "undo",
+    Eject => "eject",
+    Redo => "redo",
 }
 
 impl Icon {

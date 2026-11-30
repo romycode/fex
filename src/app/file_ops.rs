@@ -6,7 +6,7 @@ use std::{ffi::OsStr, path::PathBuf};
 
 use gpui::{ClipboardEntry, ClipboardItem, Context};
 
-use super::{Clip, Explorer, Modal, Rename, jobs::Job, jobs::Notice};
+use super::{Clip, Conflict, Explorer, Modal, Rename, jobs::Job, jobs::Notice};
 use crate::{
     backend::{self, Item, Location},
     input::LineInput,
@@ -62,7 +62,73 @@ impl Explorer {
         self.paste_items(paths.into_iter().map(Item::Local).collect(), Location::Local(dest), op, cx);
     }
 
+    /// Pega `items` en `dest`. Si en un destino local hay nombres ocupados, pregunta antes.
     pub fn paste_items(&mut self, items: Vec<Item>, dest: Location, op: Op, cx: &mut Context<Self>) {
+        if !self.can_start_job() || !dest.capabilities().write {
+            return;
+        }
+        if let Location::Local(dir) = &dest {
+            let sources: Option<Vec<PathBuf>> = items
+                .iter()
+                .map(|item| match item {
+                    Item::Local(path) => Some(path.clone()),
+                    Item::S3(_) => None,
+                })
+                .collect();
+            // Unos pocos `lstat` en el hilo de UI, como el `rename(2)` suelto.
+            if let Some(sources) = sources {
+                let taken = ops::conflicts(&sources, dir);
+                if !taken.is_empty() {
+                    self.menu = None;
+                    self.modal = Modal::Conflict(Conflict { sources, taken, dest: dir.clone(), op });
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        self.start_paste(items, dest, op, cx);
+    }
+
+    pub fn resolve_conflict(&mut self, resolution: ops::Resolution, cx: &mut Context<Self>) {
+        if !matches!(self.modal, Modal::Conflict(_)) {
+            return;
+        }
+        let Modal::Conflict(Conflict { sources, taken, dest, op }) = std::mem::take(&mut self.modal) else { return };
+        match resolution {
+            ops::Resolution::KeepBoth => {
+                self.start_paste(sources.into_iter().map(Item::Local).collect(), Location::Local(dest), op, cx)
+            }
+            ops::Resolution::Skip => {
+                let rest: Vec<Item> = sources
+                    .into_iter()
+                    .filter(|source| !taken.iter().any(|(taken, _)| taken == source))
+                    .map(Item::Local)
+                    .collect();
+                if rest.is_empty() {
+                    cx.notify();
+                } else {
+                    self.start_paste(rest, Location::Local(dest), op, cx);
+                }
+            }
+            ops::Resolution::Replace => {
+                if op == Op::Move {
+                    self.clip = None;
+                }
+                let progress = self.jobs.progress.clone();
+                let label = self.lang.t().copy_suffix;
+                let n = sources.len();
+                self.run_job(
+                    Job::Op(op),
+                    n,
+                    backend::replace_and_paste(sources, taken, dest, op, label, progress),
+                    move |report| backend::paste_undo(report, op),
+                    cx,
+                );
+            }
+        }
+    }
+
+    fn start_paste(&mut self, items: Vec<Item>, dest: Location, op: Op, cx: &mut Context<Self>) {
         if !self.can_start_job() || !dest.capabilities().write {
             return;
         }

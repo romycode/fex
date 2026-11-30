@@ -19,18 +19,40 @@ impl Explorer {
                 _ if cancelling => s.cancelling.to_string(),
                 Job::Op(op) => self.lang.busy(op, n),
                 Job::Undo(_) => s.undoing.to_string(),
+                Job::Redo(_) => s.redoing.to_string(),
                 Job::Download => format!("{} · {n} {}", s.downloading, s.items),
                 Job::NewFolder => format!("{}…", s.new_folder),
                 Job::Rename => format!("{}…", s.rename),
             };
             let copied = self.jobs.progress.bytes.load(Ordering::Relaxed);
-            if copied > 0 {
+            let total = self.jobs.progress.total.load(Ordering::Relaxed);
+            let fraction = (total > 0).then(|| (copied as f64 / total as f64).min(1.));
+            if let Some(fraction) = fraction {
+                text.push_str(&format!(" · {} / {} · {:.0} %", human_size(copied), human_size(total), fraction * 100.));
+                let elapsed = self.jobs.started.map(|start| start.elapsed().as_secs_f64()).unwrap_or(0.);
+                // Antes de 2 s la velocidad no es fiable.
+                if elapsed > 2. && copied > 0 && fraction < 1. {
+                    let left = elapsed * (total - copied.min(total)) as f64 / copied as f64;
+                    text.push_str(&format!(" · {}", self.lang.remaining(left.round() as u64)));
+                }
+            } else if copied > 0 {
                 text.push_str(&format!(" · {}", human_size(copied)));
             }
+            let bar = fraction.map(|fraction| {
+                div()
+                    .flex_none()
+                    .w(px(64.))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(t.control)
+                    .overflow_hidden()
+                    .child(div().h_full().w(px(64. * fraction as f32)).rounded_full().bg(t.accent))
+            });
             let cancel = commands::find("job.cancel");
             return base
                 .text_color(t.accent)
                 .child(Icon::Refresh.el(12.).text_color(t.accent))
+                .children(bar)
                 .child(div().truncate().child(SharedString::from(text)))
                 .when((cancel.when)(self), |d| {
                     d.child(
@@ -57,6 +79,10 @@ impl Explorer {
                 .text_color(t.muted)
                 .child(Icon::Undo.el(12.).text_color(t.accent))
                 .child(SharedString::from(self.lang.undone(*k))),
+            Some(Notice::Redone(k)) => base
+                .text_color(t.muted)
+                .child(Icon::Redo.el(12.).text_color(t.accent))
+                .child(SharedString::from(self.lang.redone(*k))),
             Some(Notice::Downloaded(n)) => base
                 .text_color(t.muted)
                 .child(Icon::Check.el(12.).text_color(t.image))

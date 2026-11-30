@@ -135,6 +135,13 @@ impl Render for Explorer {
                     cx.notify();
                 }),
             )
+            // Soltar en la lista (fuera de una carpeta): en la carpeta actual.
+            .on_drop(cx.listener(|this, value: &super::dnd::DraggedItems, window, cx| {
+                this.drop_items(value, this.source.clone(), &window.modifiers(), cx)
+            }))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                this.drop_external(paths, this.source.clone(), &window.modifiers(), cx)
+            }))
             .child(self.render_list(&t, cx));
 
         let main = div()
@@ -164,8 +171,11 @@ impl Render for Explorer {
         let menu = self.menu.as_ref().map(|m| self.render_menu(m, &t, cx));
         let overlay = match &self.modal {
             Modal::ConfirmDelete(paths) => Some(self.render_confirm(paths, &t, cx).into_any_element()),
+            Modal::Conflict(conflict) => Some(self.render_conflict(conflict, &t, cx).into_any_element()),
             Modal::Errors(errors) => Some(self.render_errors(errors, &t, cx).into_any_element()),
             Modal::Palette(_) => Some(self.render_palette(&t, cx).into_any_element()),
+            Modal::Trash(view) => Some(self.render_trash(view, &t, cx).into_any_element()),
+            Modal::Search(_) => Some(self.render_search(&t, cx).into_any_element()),
             Modal::Properties(props) => Some(self.render_properties(props, &t, cx).into_any_element()),
             Modal::Connection(form) => Some(self.render_connection(form, &t, cx).into_any_element()),
             _ => None,

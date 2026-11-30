@@ -1,6 +1,8 @@
-//! Editor de una línea para renombrar. Mínimo a propósito: selección simple, sin IME.
-//! (Para IME y selección con ratón habría que implementar `EntityInputHandler`, como el
-//! ejemplo `input.rs` de GPUI.)
+//! Editor de una línea (renombrar, rutas, paleta, buscar). Selección simple.
+//!
+//! IME: el sistema escribe a través de `EntityInputHandler` (ver `app::ime`) con rangos en
+//! UTF-16; aquí se traducen a bytes. El texto en composición (`marked`) forma parte de `text`
+//! hasta que el IME lo confirma o lo quita. La selección con ratón sigue sin estar.
 
 use std::ops::Range;
 
@@ -10,6 +12,8 @@ pub struct LineInput {
     pub cursor: usize,
     /// Texto seleccionado: lo que se escriba lo reemplaza (como Nautilus al renombrar).
     pub sel: Option<Range<usize>>,
+    /// Texto en composición del IME (bytes).
+    pub marked: Option<Range<usize>>,
 }
 
 pub enum InputResult {
@@ -22,7 +26,7 @@ impl LineInput {
     /// Empieza con `0..sel_end` seleccionado (el nombre sin extensión).
     pub fn new(text: String, sel_end: usize) -> Self {
         let sel_end = sel_end.min(text.len());
-        Self { sel: (sel_end > 0).then_some(0..sel_end), cursor: sel_end, text }
+        Self { sel: (sel_end > 0).then_some(0..sel_end), cursor: sel_end, text, marked: None }
     }
 
     /// (antes, seleccionado, después). Sin selección, el cursor va entre `antes` y `después`.
@@ -73,6 +77,76 @@ impl LineInput {
         self.delete_sel();
         self.text.insert_str(self.cursor, &s);
         self.cursor += s.len();
+    }
+
+    // ------------------------------------------------------------------ IME ----
+
+    pub fn byte_to_utf16(&self, byte: usize) -> usize {
+        self.text[..byte.min(self.text.len())].encode_utf16().count()
+    }
+
+    pub fn utf16_to_byte(&self, utf16: usize) -> usize {
+        let mut count = 0;
+        for (i, ch) in self.text.char_indices() {
+            if count >= utf16 {
+                return i;
+            }
+            count += ch.len_utf16();
+        }
+        self.text.len()
+    }
+
+    pub fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
+        self.byte_to_utf16(range.start)..self.byte_to_utf16(range.end)
+    }
+
+    pub fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
+        self.utf16_to_byte(range.start)..self.utf16_to_byte(range.end)
+    }
+
+    /// Selección (o cursor vacío) en bytes.
+    pub fn selected_range(&self) -> Range<usize> {
+        self.sel.clone().unwrap_or(self.cursor..self.cursor)
+    }
+
+    /// Lo que reemplaza el IME si no dice qué: lo que se está componiendo, o la selección.
+    fn target(&self, range_utf16: Option<Range<usize>>) -> Range<usize> {
+        range_utf16
+            .map(|range| self.range_from_utf16(&range))
+            .or_else(|| self.marked.clone())
+            .unwrap_or_else(|| self.selected_range())
+    }
+
+    /// Texto confirmado por el IME (o por el sistema al escribir).
+    pub fn replace_utf16(&mut self, range_utf16: Option<Range<usize>>, text: &str) {
+        let range = self.target(range_utf16);
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        self.text.replace_range(range.clone(), &text);
+        self.cursor = range.start + text.len();
+        self.sel = None;
+        self.marked = None;
+    }
+
+    /// Texto en composición: se ve en el campo, marcado, hasta que se confirme.
+    pub fn replace_and_mark_utf16(&mut self, range_utf16: Option<Range<usize>>, text: &str, selected_utf16: Option<Range<usize>>) {
+        let range = self.target(range_utf16);
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        self.text.replace_range(range.clone(), &text);
+        self.marked = (!text.is_empty()).then(|| range.start..range.start + text.len());
+        self.sel = None;
+        self.cursor = range.start + text.len();
+        if let Some(selected) = selected_utf16 {
+            // Relativo al texto marcado.
+            let base = self.byte_to_utf16(range.start);
+            let start = self.utf16_to_byte(base + selected.start);
+            let end = self.utf16_to_byte(base + selected.end);
+            self.cursor = end;
+            self.sel = (start != end).then_some(start..end);
+        }
+    }
+
+    pub fn unmark(&mut self) {
+        self.marked = None;
     }
 
     /// `key` es el nombre de tecla de GPUI; `ch` el texto producido (si lo hay).
@@ -150,5 +224,23 @@ mod tests {
         i.select_all();
         i.key("backspace", None, false);
         assert_eq!(i.text, "");
+    }
+
+    #[test]
+    fn ime_composition_uses_utf16_ranges() {
+        let mut i = LineInput::new("𝄞 niño".into(), 0);
+        i.key("end", None, false);
+        assert_eq!(i.byte_to_utf16(i.text.len()), 7); // 𝄞 son 2 unidades UTF-16
+        // Componer "かな" y confirmarlo como "仮名".
+        i.replace_and_mark_utf16(None, "かな", Some(2..2));
+        assert_eq!(i.text, "𝄞 niñoかな");
+        assert_eq!(i.marked.clone().map(|m| i.range_to_utf16(&m)), Some(7..9));
+        i.replace_utf16(None, "仮名");
+        assert_eq!(i.text, "𝄞 niño仮名");
+        assert_eq!(i.marked, None);
+        assert_eq!(i.cursor, i.text.len());
+        // Reemplazar un rango explícito: "niño" (UTF-16 3..7).
+        i.replace_utf16(Some(3..7), "nino");
+        assert_eq!(i.text, "𝄞 nino仮名");
     }
 }

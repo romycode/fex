@@ -27,8 +27,11 @@ mod ops;
 mod properties;
 mod s3;
 mod safe_fs;
+mod search;
 mod sidebar;
 mod theme;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod trash_view;
 mod undo;
 mod watch;
 
