@@ -195,6 +195,7 @@ impl Explorer {
                 )
                 .when(names.len() > 1, |d| d.child(div().text_color(t.muted).truncate().child(SharedString::from(preview))))
                 .child(div().text_color(t.muted).child(s.conflict_body))
+                .when(conflict.folders, |d| d.child(div().text_color(t.muted).child(s.merge_body)))
                 .child(
                     div()
                         .pt_3()
@@ -207,6 +208,9 @@ impl Explorer {
                         })))
                         .child(button("conflict-skip", s.skip, t).on_click(choose(crate::ops::Resolution::Skip)))
                         .child(button("conflict-replace", s.replace, t).on_click(choose(crate::ops::Resolution::Replace)))
+                        .when(conflict.folders, |d| {
+                            d.child(button("conflict-merge", s.merge, t).on_click(choose(crate::ops::Resolution::Merge)))
+                        })
                         .child(
                             filled_button("conflict-keep", s.keep_both, t.accent)
                                 .on_click(choose(crate::ops::Resolution::KeepBoth)),

@@ -254,6 +254,43 @@ pub async fn replace_and_paste(
     merge(pasted, Report { created: Vec::new(), created_paths: Vec::new(), ..trashed })
 }
 
+/// Pegar fusionando: carpeta sobre carpeta se combina ([`ops::merge_into`]); el resto de
+/// conflictos se reemplaza como en [`replace_and_paste`]; lo demás se pega sin más.
+pub async fn merge_and_paste(
+    sources: Vec<PathBuf>,
+    taken: Vec<(PathBuf, PathBuf)>,
+    dest: PathBuf,
+    op: Op,
+    label: &'static str,
+    progress: Progress,
+) -> Report {
+    if let Some(total) = Progress::bytes_to_transfer(&sources, Some(&dest), op, progress.cancel_flag()) {
+        progress.total.store(total, std::sync::atomic::Ordering::Relaxed);
+    }
+    let mut report = Report::default();
+    for source in &sources {
+        let target = taken.iter().find(|(taken, _)| taken == source).map(|(_, target)| target);
+        let both_dirs = |target: &PathBuf| {
+            std::fs::symlink_metadata(source).is_ok_and(|meta| meta.is_dir())
+                && std::fs::symlink_metadata(target).is_ok_and(|meta| meta.is_dir())
+        };
+        match target {
+            Some(target) if both_dirs(target) => ops::merge_into(source, target, op, label, Some(&progress), &mut report),
+            Some(target) => {
+                let trashed = ops::trash(std::slice::from_ref(target));
+                if trashed.errors.is_empty() {
+                    report.trashed.extend(trashed.trashed);
+                    report = merge(report, ops::paste_progress(std::slice::from_ref(source), &dest, op, label, Some(&progress)));
+                } else {
+                    report.errors.extend(trashed.errors);
+                }
+            }
+            None => report = merge(report, ops::paste_progress(std::slice::from_ref(source), &dest, op, label, Some(&progress))),
+        }
+    }
+    report
+}
+
 /// Borrado permanente.
 pub async fn delete(items: Vec<Item>, progress: Progress) -> Report {
     let (local, remote) = split(items);
@@ -336,5 +373,69 @@ fn paste_undo_inner(report: &Report, op: Op) -> Option<Undo> {
         Op::Copy if !report.created_paths.is_empty() => Some(Undo::Copy { created: report.created_paths.clone() }),
         Op::Move if !report.pairs.is_empty() => Some(Undo::Move { pairs: report.pairs.clone() }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::Path};
+
+    use super::*;
+
+    /// dst/proj tiene a.txt (viejo) y keep.txt; src/proj tiene a.txt (nuevo), new.txt y sub/b.txt.
+    fn trees() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let (src, dst) = (root.path().join("src/proj"), root.path().join("dst/proj"));
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(src.join("a.txt"), "nuevo").unwrap();
+        fs::write(src.join("new.txt"), "n").unwrap();
+        fs::write(src.join("sub/b.txt"), "b").unwrap();
+        fs::write(dst.join("a.txt"), "viejo").unwrap();
+        fs::write(dst.join("keep.txt"), "k").unwrap();
+        (root, src, dst)
+    }
+
+    fn merge_paste(src: &Path, dst: &Path, op: Op) -> Report {
+        let dest = dst.parent().unwrap().to_path_buf();
+        let taken = ops::conflicts(&[src.to_path_buf()], &dest);
+        assert_eq!(taken.len(), 1);
+        futures::executor::block_on(merge_and_paste(vec![src.to_path_buf()], taken, dest, op, "copia", Progress::default()))
+    }
+
+    #[test]
+    fn merging_a_copy_combines_folders_and_undo_restores_everything() {
+        let (_root, src, dst) = trees();
+        let report = merge_paste(&src, &dst, Op::Copy);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "nuevo");
+        assert_eq!(fs::read_to_string(dst.join("keep.txt")).unwrap(), "k");
+        assert!(dst.join("new.txt").exists() && dst.join("sub/b.txt").exists());
+        assert!(src.join("a.txt").exists(), "copiar no toca el origen");
+        assert_eq!(report.trashed.len(), 1);
+
+        let undo = paste_undo(&report, Op::Copy).unwrap().guard().unwrap();
+        let reverted = undo.revert();
+        assert!(reverted.errors.is_empty(), "{:?}", reverted.errors);
+        assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "viejo");
+        assert!(dst.join("keep.txt").exists());
+        assert!(!dst.join("new.txt").exists() && !dst.join("sub").exists());
+    }
+
+    #[test]
+    fn merging_a_move_empties_the_source_and_undo_puts_it_back() {
+        let (_root, src, dst) = trees();
+        let report = merge_paste(&src, &dst, Op::Move);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(!src.exists(), "la carpeta de origen vacía se quita");
+        assert_eq!(fs::read_to_string(dst.join("sub/b.txt")).unwrap(), "b");
+
+        let undo = paste_undo(&report, Op::Move).unwrap().guard().unwrap();
+        let reverted = undo.revert();
+        assert!(reverted.errors.is_empty(), "{:?}", reverted.errors);
+        assert_eq!(fs::read_to_string(src.join("a.txt")).unwrap(), "nuevo");
+        assert_eq!(fs::read_to_string(src.join("sub/b.txt")).unwrap(), "b");
+        assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "viejo");
+        assert!(!dst.join("new.txt").exists());
     }
 }

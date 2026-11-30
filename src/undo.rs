@@ -178,6 +178,13 @@ impl Undo {
                         r.errors.push(OpError::Exists(name));
                         continue;
                     }
+                    // Al fusionar carpetas moviendo, la carpeta de origen se quitó al vaciarse.
+                    if let Some(parent) = orig.parent()
+                        && let Err(error) = fs::create_dir_all(parent)
+                    {
+                        r.errors.push(OpError::Io(name, error));
+                        continue;
+                    }
                     let res = ops::move_exclusive(&now, &orig);
                     match res {
                         Ok(()) => {

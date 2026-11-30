@@ -80,7 +80,9 @@ impl Explorer {
                 let taken = ops::conflicts(&sources, dir);
                 if !taken.is_empty() {
                     self.menu = None;
-                    self.modal = Modal::Conflict(Conflict { sources, taken, dest: dir.clone(), op });
+                    let is_dir = |path: &PathBuf| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+                    let folders = taken.iter().any(|(source, target)| is_dir(source) && is_dir(target));
+                    self.modal = Modal::Conflict(Conflict { sources, taken, dest: dir.clone(), op, folders });
                     cx.notify();
                     return;
                 }
@@ -93,7 +95,7 @@ impl Explorer {
         if !matches!(self.modal, Modal::Conflict(_)) {
             return;
         }
-        let Modal::Conflict(Conflict { sources, taken, dest, op }) = std::mem::take(&mut self.modal) else { return };
+        let Modal::Conflict(Conflict { sources, taken, dest, op, .. }) = std::mem::take(&mut self.modal) else { return };
         match resolution {
             ops::Resolution::KeepBoth => {
                 self.start_paste(sources.into_iter().map(Item::Local).collect(), Location::Local(dest), op, cx)
@@ -109,6 +111,21 @@ impl Explorer {
                 } else {
                     self.start_paste(rest, Location::Local(dest), op, cx);
                 }
+            }
+            ops::Resolution::Merge => {
+                if op == Op::Move {
+                    self.clip = None;
+                }
+                let progress = self.jobs.progress.clone();
+                let label = self.lang.t().copy_suffix;
+                let n = sources.len();
+                self.run_job(
+                    Job::Op(op),
+                    n,
+                    backend::merge_and_paste(sources, taken, dest, op, label, progress),
+                    move |report| backend::paste_undo(report, op),
+                    cx,
+                );
             }
             ops::Resolution::Replace => {
                 if op == Op::Move {

@@ -156,6 +156,8 @@ pub struct Conflict {
     pub taken: Vec<(PathBuf, PathBuf)>,
     pub dest: PathBuf,
     pub op: Op,
+    /// Algún conflicto es carpeta contra carpeta: se ofrece fusionar.
+    pub folders: bool,
 }
 
 /// Lo que captura el teclado. Solo puede haber uno a la vez: el tipo impide estados imposibles

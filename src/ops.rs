@@ -303,6 +303,65 @@ pub enum Resolution {
     Skip,
     /// Se pegan con otro nombre ("x (2).txt"), como hasta ahora.
     KeepBoth,
+    /// Carpeta sobre carpeta: se combinan los contenidos. Los archivos repetidos dentro se
+    /// reemplazan (lo anterior va a la papelera). Lo que no es carpeta contra carpeta se
+    /// reemplaza igual que con `Replace`.
+    Merge,
+}
+
+/// Fusiona el contenido de la carpeta `src` dentro de la carpeta existente `target`.
+/// Lo que no existe en `target` se pega; carpeta sobre carpeta se fusiona por dentro; lo demás
+/// manda lo existente a la papelera y pega lo nuevo. Al mover, `src` se quita solo si queda
+/// vacía (si algo falló, lo que no se movió sigue ahí).
+pub fn merge_into(src: &Path, target: &Path, op: Op, copy_label: &str, progress: Option<&Progress>, r: &mut Report) {
+    let entries = match fs::read_dir(src) {
+        Ok(entries) => entries,
+        Err(error) => {
+            r.errors.push(OpError::Io(file_name(src), error));
+            return;
+        }
+    };
+    for entry in entries {
+        if let Err(error) = Progress::check(progress) {
+            r.errors.push(OpError::Io(file_name(src), error));
+            return;
+        }
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                r.errors.push(OpError::Io(file_name(src), error));
+                continue;
+            }
+        };
+        let path = entry.path();
+        let dst = target.join(entry.file_name());
+        let src_is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        match fs::symlink_metadata(&dst) {
+            Ok(meta) if meta.is_dir() && src_is_dir => merge_into(&path, &dst, op, copy_label, progress, r),
+            Ok(_) => {
+                let trashed = trash(std::slice::from_ref(&dst));
+                if !trashed.errors.is_empty() {
+                    r.errors.extend(trashed.errors);
+                    continue;
+                }
+                r.trashed.extend(trashed.trashed);
+                paste_one(&path, target, op, copy_label, progress, r);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => paste_one(&path, target, op, copy_label, progress, r),
+            Err(error) => r.errors.push(OpError::Io(file_name(&dst), error)),
+        }
+    }
+    if op == Op::Move {
+        let _ = fs::remove_dir(src);
+    }
+}
+
+fn paste_one(src: &Path, dest: &Path, op: Op, copy_label: &str, progress: Option<&Progress>, r: &mut Report) {
+    let sub = paste_progress(&[src.to_path_buf()], dest, op, copy_label, progress);
+    r.done += sub.done;
+    r.created_paths.extend(sub.created_paths);
+    r.pairs.extend(sub.pairs);
+    r.errors.extend(sub.errors);
 }
 
 /// Orígenes de `srcs` cuyo nombre ya está ocupado en `dest`, con la ruta ocupada.

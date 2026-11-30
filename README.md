@@ -35,7 +35,7 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
 - **Refresco automático** con `notify`, debounce de 150 ms y como mucho ~2,5 refrescos/s. Conserva selección y scroll. Si borran el directorio actual, sube al primer ancestro que exista.
 - **Operaciones de ficheros**, todas en background y sin bloquear la UI:
   - copiar, cortar y pegar, también en recursivo. Los symlinks se copian como symlinks. Entre sistemas de ficheros distintos, mover = copiar + borrar.
-  - si un nombre ya existe en el destino pregunta: **reemplazar** (lo existente va a la papelera; deshacer lo restaura), **omitir** o **mantener ambos** (renombra a `x (2).txt`). En S3 siempre renombra.
+  - si un nombre ya existe en el destino pregunta: **reemplazar** (lo existente va a la papelera; deshacer lo restaura), **omitir**, **mantener ambos** (renombra a `x (2).txt`) o, si es carpeta sobre carpeta, **fusionar**: combina los contenidos y los archivos repetidos se reemplazan (lo anterior a la papelera). Al mover, la carpeta de origen se quita solo si queda vacía. Deshacer lo devuelve todo. En S3 siempre renombra.
   - copia a un directorio temporal y publica el resultado completo mediante un renombrado exclusivo. Los nombres ocupados generan otro nombre, incluso con copias concurrentes.
   - conserva nombres no UTF-8, permisos, fecha de modificación y atributos extendidos de archivos y directorios.
   - al mover entre discos comprueba el origen antes de eliminarlo. Si el borrado falla, informa de la copia completa y de la ruta del origen.
@@ -327,7 +327,6 @@ Lee el endpoint, las claves y la CA de `~/.aws/emulator/9297/` (otro directorio 
 No incluye todavía:
 
 - iconos por MIME (ahora por extensión) y miniaturas
-- fusionar carpetas al reemplazar (reemplazar manda la carpeta existente entera a la papelera)
 - rehacer de carpetas y archivos nuevos, de pegar reemplazando y de S3
 - copiar entre conexiones S3 distintas
 - búsqueda por contenido
