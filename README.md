@@ -152,6 +152,45 @@ Garantías, iguales que en local:
 
 Permisos IAM necesarios: `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` y `s3:AbortMultipartUpload`. Los servicios compatibles con S3 (MinIO, R2…) deben admitir escrituras condicionales (`If-None-Match`); si no, las escrituras fallan en vez de sobrescribir.
 
+## Servidores SFTP y FTP
+
+La sección **Servidores** de la barra lateral lista tus servidores: los que añadas con `+` y los `Host` de `~/.ssh/config` (sin comodines), que aparecen solos. Dentro funcionan las mismas acciones que en local y S3: copiar, cortar y pegar en cualquier sentido (también entre dos servidores), renombrar, nueva carpeta, borrar (permanente, con confirmación: no hay papelera), descargar, deshacer, progreso y cancelar. Un doble clic en un fichero lo baja a la caché y lo abre con la aplicación del sistema; es una copia, y los cambios no vuelven al servidor.
+
+**SFTP** (`russh`, Rust puro):
+
+- Acceso, por orden: ssh-agent, la clave de la conexión o las de `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`) y, si hace falta, contraseña. Una clave cifrada pide su frase.
+- La huella del servidor se comprueba contra `~/.ssh/known_hosts`. Si el servidor es nuevo, se muestra su huella SHA256 y solo se apunta si la aceptas. Si la clave cambió, se rechaza la conexión sin preguntar.
+
+**FTP** (`suppaftp`):
+
+- Primero FTPS (TLS explícito), verificando el certificado con los del sistema o con un certificado CA propio (`ca_file`, para NAS con certificado propio).
+- Si el servidor no admite TLS, pregunta antes de conectar sin cifrar, y lo recuerda para esa conexión.
+- Admite acceso anónimo.
+
+**Contraseñas** en el llavero del sistema (Secret Service/GNOME Keyring o KWallet en Linux, Llavero en macOS), nunca en ficheros. Si no hay llavero, se piden cada vez.
+
+**Garantías:** nunca sobrescribe. SFTP crea los ficheros con `O_EXCL` y su `rename` no pisa. FTP no tiene creación exclusiva: se comprueba que el nombre está libre justo antes, y queda una ventana mínima si otro cliente escribe ese mismo nombre a la vez. Lo subido se escribe con un nombre temporal oculto (`.fex-upload-…`) y se publica al final, y lo descargado se monta en una carpeta temporal. Deshacer solo borra lo creado si sigue igual (tipo, tamaño y fecha).
+
+Las conexiones se guardan en `~/.config/fex/servers` (`~/Library/Application Support/fex/servers` en macOS), sin contraseñas:
+
+```text
+[nas]
+protocol = sftp
+host = nas.local
+user = ana
+auth = key            # auto (agente y claves de ~/.ssh), key o password
+key = ~/.ssh/id_nas
+path = /volume1/fotos
+
+[web]
+protocol = ftp
+host = ftp.example.com
+user = ana
+auth = password       # o anonymous
+plain_ftp = true      # permitir FTP sin cifrar si el servidor no admite FTPS
+ca_file = ~/nas.pem   # FTPS con certificado propio
+```
+
 ## Atajos personalizados
 
 Los atajos se cambian en un fichero de texto: `~/.config/fex/keymap` en Linux (respeta `XDG_CONFIG_HOME`) y `~/Library/Application Support/fex/keymap` en macOS. Lo más cómodo es abrirlo desde la paleta con **Editar atajos de teclado**: la primera vez se crea con todos los comandos comentados. También se puede ver la plantilla con `fex --list-commands`.
@@ -302,6 +341,14 @@ cargo test --release
 
 Los tests unitarios cubren las operaciones de ficheros, el deshacer, los formatos de portapapeles, la edición de texto UTF-8, i18n, la detección de discos y la persistencia de carpetas fijadas. Las escrituras en S3 se prueban contra un S3 falso en memoria (`src/s3/fake.rs`).
 
+### SFTP y FTP contra servidores reales
+
+Hay dos tests de integración que no corren por defecto. El de SFTP necesita un `sshd` en `127.0.0.1:2222` que acepte las claves `client_ed25519` y `client_enc` (frase `frase-secreta`) de un directorio, con la subcarpeta `data/` escribible. El de FTP necesita FTPS en `127.0.0.1:2121` con un certificado firmado por `ca.pem`, FTP sin cifrar en `:2122`, el usuario `fex`/`clave-ftp` y anónimo, con raíz en `data/` (por ejemplo, con `pyftpdlib`).
+
+```sh
+FEX_SFTP_TEST=/ruta/sshd FEX_FTP_TEST=/ruta/ftpd cargo test -- --ignored --test-threads=1 sftp_real ftp_real
+```
+
 ### S3 contra el emulador oficial de AWS
 
 Hay un test de integración contra el [emulador oficial de AWS](https://docs.aws.amazon.com/emulator/latest/userguide/getting-started-linux.html) (`aws-emulator`). No corre por defecto. Comprueba de punta a punta:
@@ -329,7 +376,9 @@ No incluye todavía:
 
 - iconos por MIME (ahora por extensión) y miniaturas
 - rehacer de carpetas y archivos nuevos, de pegar reemplazando y de S3
-- copiar entre conexiones S3 distintas
+- copiar entre conexiones S3 distintas, y entre S3 y un servidor SFTP/FTP
+- editar ficheros remotos en sitio (se abre una copia local) y miniaturas o búsqueda dentro de servidores
+- certificados de servidor SSH (solo claves de host) y `ProxyJump`/`Match` de `~/.ssh/config`
 - búsqueda por contenido
 - pestañas
 

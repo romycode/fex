@@ -27,6 +27,7 @@ mod macos;
 mod ops;
 mod properties;
 mod s3;
+mod remote;
 mod safe_fs;
 mod search;
 mod sidebar;

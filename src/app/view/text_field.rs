@@ -21,6 +21,8 @@ pub struct FieldLayout {
     pub scroll: Pixels,
     /// Se pintó el texto de ejemplo: los índices no corresponden a nada.
     pub empty: bool,
+    /// Contraseña: se pintan puntos y los índices son de los puntos, no del texto.
+    pub masked: bool,
 }
 
 impl FieldLayout {
@@ -44,6 +46,7 @@ pub struct TextField {
     placeholder_color: Hsla,
     selection_color: Hsla,
     caret_color: Hsla,
+    masked: bool,
 }
 
 impl TextField {
@@ -58,7 +61,19 @@ impl TextField {
             placeholder_color: gpui::transparent_black(),
             selection_color: selection_color.into(),
             caret_color: caret_color.into(),
+            masked: false,
         }
+    }
+
+    /// Contraseña: un punto por carácter.
+    pub fn masked(mut self) -> Self {
+        let dots = |byte: usize| self.text[..byte.min(self.text.len())].chars().count() * MASK.len_utf8();
+        self.selection = dots(self.selection.start)..dots(self.selection.end);
+        self.cursor = dots(self.cursor);
+        self.marked = None;
+        self.text = MASK.to_string().repeat(self.text.chars().count());
+        self.masked = true;
+        self
     }
 
     pub fn placeholder(mut self, text: impl Into<SharedString>, color: impl Into<Hsla>) -> Self {
@@ -67,6 +82,8 @@ impl TextField {
         self
     }
 }
+
+const MASK: char = '•';
 
 pub struct Prepaint {
     line: Option<ShapedLine>,
@@ -191,7 +208,8 @@ impl Element for TextField {
             }
         });
         let empty = self.text.is_empty();
-        self.entity.update(cx, |explorer, _| explorer.field = Some(FieldLayout { bounds, line, scroll, empty }));
+        let masked = self.masked;
+        self.entity.update(cx, |explorer, _| explorer.field = Some(FieldLayout { bounds, line, scroll, empty, masked }));
     }
 }
 
@@ -217,8 +235,16 @@ pub fn mouse_handlers<E: InteractiveElement>(element: E, cx: &mut gpui::Context<
 }
 
 impl Explorer {
-    fn field_index(&self, position: Point<Pixels>) -> Option<usize> {
-        self.field.as_ref().map(|layout| layout.index_for_x(position.x))
+    fn field_index(&mut self, position: Point<Pixels>) -> Option<usize> {
+        let layout = self.field.as_ref()?;
+        let index = layout.index_for_x(position.x);
+        if !layout.masked {
+            return Some(index);
+        }
+        // Del n-ésimo punto al byte del n-ésimo carácter.
+        let text = &self.text_input()?.text;
+        let chars = index / MASK.len_utf8();
+        Some(text.char_indices().nth(chars).map_or(text.len(), |(byte, _)| byte))
     }
 
     pub fn field_mouse_down(&mut self, position: Point<Pixels>, clicks: usize, shift: bool, cx: &mut gpui::Context<Self>) {

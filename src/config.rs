@@ -62,3 +62,19 @@ fn platform_dir() -> io::Result<PathBuf> {
 pub fn file(name: &str) -> io::Result<PathBuf> {
     Ok(dir()?.join(name))
 }
+
+/// Caché del usuario (copias locales de ficheros remotos abiertos).
+/// Linux: `$XDG_CACHE_HOME/fex` o `~/.cache/fex`; macOS: `~/Library/Caches/fex`.
+pub fn cache_dir() -> io::Result<PathBuf> {
+    #[cfg(test)]
+    return Ok(std::env::temp_dir().join(format!("fex-test-cache-{}", std::process::id())));
+    #[cfg(not(test))]
+    {
+        let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| io::Error::other("sin HOME"))?;
+        if cfg!(target_os = "macos") {
+            return Ok(home.join("Library/Caches/fex"));
+        }
+        let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or(home.join(".cache"));
+        Ok(base.join("fex"))
+    }
+}

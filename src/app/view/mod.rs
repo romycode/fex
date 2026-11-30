@@ -4,6 +4,7 @@
 mod connection;
 mod list;
 mod overlays;
+mod server;
 mod sidebar;
 mod status;
 mod toolbar;
@@ -179,6 +180,10 @@ impl Render for Explorer {
             Modal::Search(_) => Some(self.render_search(&t, cx).into_any_element()),
             Modal::Properties(props) => Some(self.render_properties(props, &t, cx).into_any_element()),
             Modal::Connection(form) => Some(self.render_connection(form, &t, cx).into_any_element()),
+            Modal::Server(form) => Some(self.render_server_form(form, &t, cx).into_any_element()),
+            Modal::ServerPassword(prompt) => Some(self.render_password_prompt(prompt, &t, cx).into_any_element()),
+            Modal::HostKey(prompt) => Some(self.render_host_key(prompt, &t, cx).into_any_element()),
+            Modal::PlainFtp(connection, _) => Some(self.render_plain_ftp(connection, &t, cx).into_any_element()),
             _ => None,
         };
 

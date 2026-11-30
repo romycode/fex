@@ -72,7 +72,7 @@ impl Explorer {
                 .iter()
                 .map(|item| match item {
                     Item::Local(path) => Some(path.clone()),
-                    Item::S3(_) => None,
+                    Item::S3(_) | Item::Remote(_) => None,
                 })
                 .collect();
             // Unos pocos `lstat` en el hilo de UI, como el `rename(2)` suelto.

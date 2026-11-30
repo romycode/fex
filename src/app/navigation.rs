@@ -116,6 +116,10 @@ impl Explorer {
                         this.entries.clear();
                         this.selection.clear_marks();
                         this.error = Some(e.to_string());
+                        // Contraseña, huella de un servidor nuevo, FTP sin cifrar: preguntar.
+                        if matches!(this.source, Location::Remote(_)) && crate::remote::as_prompt(&e).is_some() {
+                            this.remote_error(&e, super::servers::Retry::Reload, cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -288,7 +292,36 @@ impl Explorer {
         } else if self.caps().open_files {
             let path = self.cwd.join(&entry.name);
             self.open_file(path, cx);
+        } else if let Some(crate::backend::Item::Remote(item)) = self.source.item(entry) {
+            self.open_remote_file(item, cx);
         }
+    }
+
+    /// Abre un fichero de un servidor: se baja a la caché y se abre con la aplicación del
+    /// sistema. Es una copia: lo que se cambie ahí no vuelve al servidor.
+    fn open_remote_file(&mut self, item: crate::remote::RemotePath, cx: &mut Context<Self>) {
+        self.set_notice(super::jobs::Notice::Info(self.lang.t().opening_copy), cx);
+        let progress = crate::ops::Progress::default();
+        let task = cx.background_spawn(async move {
+            let cache = crate::config::cache_dir()?.join("remote");
+            std::fs::create_dir_all(&cache)?;
+            let dir = tempfile::Builder::new().prefix("open-").tempdir_in(&cache)?.keep();
+            let report = crate::remote::ops::download(&[item], &dir, crate::ops::Op::Copy, &progress);
+            match (report.created_paths.into_iter().next(), report.errors.into_iter().next()) {
+                (Some(path), _) => Ok(path),
+                (None, Some(crate::ops::OpError::Io(_, error))) => Err(error),
+                (None, _) => Err(io::Error::other("no se pudo descargar")),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(path) => this.open_file(path, cx),
+                Err(error) => this.remote_error(&error, super::servers::Retry::Reload, cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn go_up(&mut self, cx: &mut Context<Self>) {

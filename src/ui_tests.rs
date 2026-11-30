@@ -751,3 +751,96 @@ fn compress_extract_and_undo_from_the_app() {
     wait_for_jobs(&mut app, handle);
     assert!(dir.join("docs.zip").exists());
 }
+
+#[test]
+fn servers_browse_upload_and_prompts() {
+    use crate::remote::{Prompt, fake};
+    let _config = crate::config::test_lock();
+    let local = tempfile::tempdir().unwrap();
+    std::fs::write(local.path().join("subir.txt"), "s").unwrap();
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, local.path().to_path_buf());
+    // Después de arrancar: al cargar sus servidores la app sustituye la lista.
+    app.run_until_parked();
+    let tree = fake::server("ui-srv");
+    fake::mkdir(&tree, "/home/fotos");
+    fake::write(&tree, "/home/leeme.txt", b"hola");
+    let wait_for = |app: &mut HeadlessAppContext, done: &dyn Fn(&Explorer) -> bool| {
+        for _ in 0..300 {
+            app.run_until_parked();
+            if handle.update(app, |explorer, _, _| done(explorer)).unwrap() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("no llegó a tiempo");
+    };
+
+    // Abrir el servidor desde la barra lateral: entra en su carpeta inicial.
+    handle.update(&mut app, |explorer, _, cx| {
+        explorer.servers = vec![crate::remote::find_connection("ui-srv").unwrap()];
+        explorer.open_server("ui-srv".into(), cx);
+    }).unwrap();
+    wait_for(&mut app, &|e| !e.loading && e.entries.len() == 2 && matches!(&e.source, crate::backend::Location::Remote(_)));
+    handle.update(&mut app, |explorer, _, _| {
+        let crate::backend::Location::Remote(location) = &explorer.source else { unreachable!() };
+        assert_eq!(location.path, "/home");
+        assert!(explorer.entries[0].kind.is_dir(), "carpetas primero");
+        assert!(explorer.caps().write && !explorer.caps().trash);
+    }).unwrap();
+    screenshot(&mut app, handle, "server-browse");
+
+    // Pegar un fichero local en el servidor, y deshacerlo.
+    handle.update(&mut app, |explorer, _, cx| {
+        let dest = explorer.source.clone();
+        explorer.paste_items(vec![crate::backend::Item::Local(local.path().join("subir.txt"))], dest, Op::Copy, cx);
+    }).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert_eq!(fake::read(&tree, "/home/subir.txt").unwrap(), b"s");
+    handle.update(&mut app, |explorer, _, _| {
+        assert!(explorer.entries.iter().any(|e| e.name == "subir.txt"), "el listado se refresca");
+    }).unwrap();
+    handle.update(&mut app, |explorer, _, cx| explorer.undo_last(cx)).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(!fake::exists(&tree, "/home/subir.txt"));
+
+    // Servidor desconocido: se pregunta la huella; Esc cierra sin fiarse.
+    handle.update(&mut app, |explorer, _, cx| {
+        let prompt = Prompt::UnknownHost {
+            connection: "ui-srv".into(),
+            host: "nas.local".into(),
+            port: 22,
+            fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".into(),
+            key: String::new(),
+        };
+        explorer.remote_error(&prompt.into(), crate::app::servers_retry_reload(), cx);
+        assert!(matches!(explorer.modal, Modal::HostKey(_)));
+    }).unwrap();
+    screenshot(&mut app, handle, "server-hostkey");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "escape")).unwrap();
+    handle.update(&mut app, |explorer, _, _| assert!(matches!(explorer.modal, Modal::None))).unwrap();
+
+    // Contraseña: si el llavero no la tiene, se pide; al confirmarla se usa y se repite.
+    handle.update(&mut app, |explorer, _, cx| {
+        let prompt = Prompt::Password { connection: "ui-srv".into(), retry: false };
+        explorer.remote_error(&prompt.into(), crate::app::servers_retry_reload(), cx);
+    }).unwrap();
+    wait_for(&mut app, &|e| matches!(e.modal, Modal::ServerPassword(_)));
+    handle.update(&mut app, |explorer, window, cx| {
+        use gpui::EntityInputHandler;
+        explorer.replace_text_in_range(None, "secreto", window, cx);
+    }).unwrap();
+    screenshot(&mut app, handle, "server-password");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "enter")).unwrap();
+    handle.update(&mut app, |explorer, _, _| assert!(matches!(explorer.modal, Modal::None))).unwrap();
+    assert!(crate::remote::has_secret("ui-srv"));
+    crate::remote::set_secret("ui-srv", None);
+
+    // Formulario de un servidor nuevo.
+    handle.update(&mut app, |explorer, _, cx| explorer.add_server(cx)).unwrap();
+    screenshot(&mut app, handle, "server-form");
+}

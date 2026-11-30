@@ -38,19 +38,6 @@ fn copy(reader: &mut impl Read, writer: &mut impl Write, progress: Option<&Progr
     }
 }
 
-/// Publica `staged` como `dir/name` sin pisar nada: si está ocupado, prueba otro nombre.
-fn publish(staged: &Path, dir: &Path, name: &str, is_dir: bool) -> io::Result<PathBuf> {
-    let mut target = dir.join(ops::unique_name(dir, name, is_dir, None));
-    loop {
-        match crate::safe_fs::rename_exclusive(staged, &target) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                target = dir.join(ops::unique_name(dir, name, is_dir, None));
-            }
-            result => return result.map(|()| target),
-        }
-    }
-}
-
 fn failed(name: String, error: io::Error) -> Report {
     Report { errors: vec![OpError::Io(name, error)], ..Report::default() }
 }
@@ -92,7 +79,7 @@ pub fn compress(sources: &[PathBuf], dest: &Path, archive_label: &str, progress:
             writer.flush()?;
             writer.into_inner().map_err(|error| error.into_error())?.sync_all()
         })
-        .and_then(|()| publish(&staged, dest, &name, false));
+        .and_then(|()| ops::publish(&staged, dest, &name, false));
     match result {
         Ok(path) => Report {
             done: 1,
@@ -165,12 +152,12 @@ pub fn extract(archive: &Path, dest: &Path, progress: Option<&Progress>) -> Repo
     let published = match roots.as_slice() {
         [root] => {
             let is_dir = root.file_type().is_ok_and(|kind| kind.is_dir());
-            publish(&root.path(), dest, &root.file_name().to_string_lossy(), is_dir)
+            ops::publish(&root.path(), dest, &root.file_name().to_string_lossy(), is_dir)
         }
         _ => {
             let stem = name.strip_suffix(".zip").or_else(|| name.strip_suffix(".ZIP")).unwrap_or(&name).to_owned();
             let staged = staging.keep();
-            publish(&staged, dest, &stem, true).inspect_err(|_| {
+            ops::publish(&staged, dest, &stem, true).inspect_err(|_| {
                 let _ = fs::remove_dir_all(&staged);
             })
         }

@@ -124,6 +124,10 @@ pub struct Report {
     pub s3_created: Vec<crate::s3::Stored>,
     /// Objetos de S3 movidos: (origen, destino actual con su ETag).
     pub s3_moved: Vec<(crate::s3::Object, crate::s3::Stored)>,
+    /// Creado en un servidor SFTP/FTP (con cómo quedó): deshacer lo borra si no cambió.
+    pub remote_created: Vec<crate::remote::ops::Created>,
+    /// Movido dentro de un servidor: (dónde estaba, dónde está).
+    pub remote_moved: Vec<(crate::remote::RemotePath, crate::remote::RemotePath)>,
     pub done: usize,
     pub errors: Vec<OpError>,
 }
@@ -179,6 +183,20 @@ pub fn unique_name_by(name: &str, is_dir: bool, label: Option<&str>, taken: impl
 }
 
 /// Posición del cursor al empezar a renombrar: antes de la extensión.
+/// Publica `staged` como `dir/name` sin pisar nada: si está ocupado, prueba otro nombre
+/// ("x (2)"). Devuelve la ruta final.
+pub fn publish(staged: &Path, dir: &Path, name: &str, is_dir: bool) -> io::Result<PathBuf> {
+    let mut target = dir.join(unique_name(dir, name, is_dir, None));
+    loop {
+        match crate::safe_fs::rename_exclusive(staged, &target) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                target = dir.join(unique_name(dir, name, is_dir, None));
+            }
+            result => return result.map(|()| target),
+        }
+    }
+}
+
 pub fn stem_len(name: &str, is_dir: bool) -> usize {
     split_name(name, is_dir).0.len()
 }

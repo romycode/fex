@@ -17,6 +17,8 @@ mod file_ops;
 mod jobs;
 mod navigation;
 mod s3_connections;
+pub mod server_form;
+pub(crate) mod servers;
 pub mod selection;
 mod tools;
 mod view;
@@ -178,6 +180,14 @@ pub enum Modal {
     Conflict(Conflict),
     /// Añadir o editar una conexión S3.
     Connection(connection_form::ConnectionForm),
+    /// Añadir o editar un servidor SFTP/FTP.
+    Server(server_form::ServerForm),
+    /// Contraseña (o frase de la clave) de un servidor.
+    ServerPassword(servers::PasswordPrompt),
+    /// Servidor SSH nuevo: ¿fiarse de su huella?
+    HostKey(servers::HostKeyPrompt),
+    /// El servidor FTP no admite TLS: ¿seguir sin cifrar? (conexión, qué repetir)
+    PlainFtp(String, servers::Retry),
     Errors(Vec<String>),
 }
 
@@ -241,6 +251,12 @@ pub struct Explorer {
     pub places: Places,
     /// Conexiones S3 guardadas (barra lateral). La primera es la de "Explorar Amazon S3".
     pub s3_connections: Vec<crate::s3::connection::Connection>,
+    /// Servidores SFTP/FTP: los de fex y los de `~/.ssh/config`.
+    pub servers: Vec<crate::remote::Connection>,
+    /// Conexiones cuya contraseña ya se buscó en el llavero (no repetir si no vale).
+    keychain_tried: HashSet<String>,
+    /// Conectando a este servidor (la barra lateral lo marca).
+    pub connecting: Option<String>,
     pub jobs: Jobs,
     pub mode: Mode,
     pub lang: Lang,
@@ -346,6 +362,9 @@ impl Explorer {
             pending_rename: None,
             places: Places { fixed: fs::places(), pins: None, disks: Vec::new(), ejectable: Vec::new(), pin_busy: false, ejecting: None },
             s3_connections: Vec::new(),
+            servers: Vec::new(),
+            keychain_tried: HashSet::new(),
+            connecting: None,
             jobs: Jobs::default(),
             mode: Mode::System,
             lang: Lang::detect(),
@@ -364,6 +383,7 @@ impl Explorer {
         this.navigate(cwd, None, cx);
         this.load_keymap(false, cx);
         this.load_s3_connections(cx);
+        this.load_servers(cx);
         this
     }
 
@@ -399,7 +419,7 @@ impl Explorer {
             .into_iter()
             .filter_map(|item| match item {
                 Item::Local(path) => Some(path),
-                Item::S3(_) => None,
+                Item::S3(_) | Item::Remote(_) => None,
             })
             .collect()
     }
@@ -687,7 +707,10 @@ impl Explorer {
 
         // En los campos de texto ya se trata cada tecla aquí: que el sistema no la escriba otra
         // vez por la entrada de texto (IME).
-        if matches!(self.modal, Modal::Rename(_) | Modal::Location(_) | Modal::Palette(_) | Modal::Find(_) | Modal::Search(_)) {
+        if matches!(
+            self.modal,
+            Modal::Rename(_) | Modal::Location(_) | Modal::Palette(_) | Modal::Find(_) | Modal::Search(_) | Modal::ServerPassword(_)
+        ) {
             cx.stop_propagation();
         }
         // Lo modal captura el teclado antes que los comandos.
@@ -695,6 +718,44 @@ impl Explorer {
             Modal::None => {}
             Modal::Errors(_) => {
                 if key == "escape" || key == "enter" {
+                    self.modal = Modal::None;
+                }
+                cx.notify();
+                return;
+            }
+            Modal::Server(form) => {
+                match (command, key) {
+                    (true, "v") => {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                            form.insert(&text);
+                        }
+                    }
+                    (true, "a") => form.select_all(),
+                    _ => match form.key(key, m.shift, ch, command || m.control) {
+                        server_form::Outcome::Save => self.save_server(cx),
+                        server_form::Outcome::Cancel => self.modal = Modal::None,
+                        server_form::Outcome::Continue => {}
+                    },
+                }
+                cx.notify();
+                return;
+            }
+            Modal::ServerPassword(prompt) => {
+                match (command, key) {
+                    (true, "v") => paste_line(&mut prompt.input, cx),
+                    (true, "a") => prompt.input.select_all(),
+                    _ => match prompt.input.key(key, ch, m.control) {
+                        InputResult::Commit => self.submit_server_password(cx),
+                        InputResult::Cancel => self.modal = Modal::None,
+                        InputResult::Continue => {}
+                    },
+                }
+                cx.notify();
+                return;
+            }
+            Modal::HostKey(_) | Modal::PlainFtp(..) => {
+                // Sin atajo para aceptar: fiarse de un servidor tiene que ser un clic deliberado.
+                if key == "escape" {
                     self.modal = Modal::None;
                 }
                 cx.notify();
@@ -843,6 +904,12 @@ impl Explorer {
         }
         commands::dispatch(self, k, cx);
     }
+}
+
+/// Para los tests de UI: "repetir el listado" tras responder a una pregunta.
+#[cfg(all(test, feature = "ui-tests"))]
+pub fn servers_retry_reload() -> servers::Retry {
+    servers::Retry::Reload
 }
 
 /// Pega la primera línea del portapapeles en un campo de texto.

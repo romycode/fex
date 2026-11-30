@@ -32,7 +32,7 @@ fn label(field: Field, s: &Strings) -> (&'static str, Option<&'static str>) {
 }
 
 /// Campo de texto de una línea. Los secretos se muestran como puntos.
-fn text_box(input: &LineInput, focused: bool, secret: bool, placeholder: Option<&'static str>, t: &Theme) -> Div {
+pub(super) fn text_box(input: &LineInput, focused: bool, secret: bool, placeholder: Option<&'static str>, t: &Theme) -> Div {
     let mask = |text: &str| -> SharedString {
         if secret { "•".repeat(text.chars().count()).into() } else { text.to_owned().into() }
     };
@@ -67,7 +67,7 @@ fn text_box(input: &LineInput, focused: bool, secret: bool, placeholder: Option<
 }
 
 /// Interruptor de dos estados con su texto.
-fn switch(on: bool, focused: bool, text: &'static str, t: &Theme) -> Div {
+pub(super) fn switch(on: bool, focused: bool, text: &'static str, t: &Theme) -> Div {
     let knob = div().size(px(14.)).rounded_full().bg(white());
     div()
         .flex()

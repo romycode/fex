@@ -139,6 +139,7 @@ pub static COMMANDS: &[Command] = &[
     cmd("nav.location", |s| s.go_to, |e, cx| e.edit_location(cx)).icon(Icon::Folder).keys(&["mod-l"]).when(|e| e.source.is_local()),
     cmd("nav.s3", |s| s.s3_browse, |e, cx| e.browse_s3(cx)).icon(Icon::Globe),
     cmd("s3.add", |s| s.s3_add, |e, cx| e.add_connection(cx)).icon(Icon::Plus),
+    cmd("servers.add", |s| s.server_add, |e, cx| e.add_server(cx)).icon(Icon::Server),
     cmd("s3.edit", |s| s.s3_edit, |e, cx| e.edit_current_connection(cx))
         .icon(Icon::Pencil)
         .when(|e| !e.source.is_local()),
