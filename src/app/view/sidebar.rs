@@ -116,9 +116,11 @@ impl Explorer {
                 let link = row("disk", i, path, path_label(path), Icon::System, cx);
                 let target = path.clone();
                 let busy = self.places.ejecting.as_ref() == Some(path);
-                let eject = icon_button(SharedString::from(format!("eject-{i}")), Icon::Eject, s.eject_disk, "", busy, *t)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.eject_disk(target.clone(), cx)));
-                div().id(SharedString::from(format!("disk-row-{i}"))).flex().items_center().gap_0p5().child(link).child(eject)
+                let eject = self.places.ejectable.contains(path).then(|| {
+                    icon_button(SharedString::from(format!("eject-{i}")), Icon::Eject, s.eject_disk, "", busy, *t)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.eject_disk(target.clone(), cx)))
+                });
+                div().id(SharedString::from(format!("disk-row-{i}"))).flex().items_center().gap_0p5().child(link).children(eject)
             })
             .collect::<Vec<_>>();
 

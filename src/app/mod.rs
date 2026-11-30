@@ -191,6 +191,8 @@ pub struct Places {
     /// `None` hasta cargarlas del disco.
     pub pins: Option<Vec<PathBuf>>,
     pub disks: Vec<PathBuf>,
+    /// Los de `disks` que muestran el botón de expulsar (extraíbles o montados por el escritorio).
+    pub ejectable: Vec<PathBuf>,
     pub pin_busy: bool,
     /// Disco que se está expulsando (un solo a la vez).
     pub ejecting: Option<PathBuf>,
@@ -285,13 +287,21 @@ impl Explorer {
                 return;
             }
             loop {
-                let disks = cx.background_spawn(async { sidebar::mounted_disks() }).await;
+                let disks = cx
+                    .background_spawn(async {
+                        sidebar::mounted_disks().map(|disks| {
+                            let ejectable = sidebar::ejectable(&disks);
+                            (disks, ejectable)
+                        })
+                    })
+                    .await;
                 if this
                     .update(cx, |this, cx| {
-                        if let Ok(disks) = disks
-                            && this.places.disks != disks
+                        if let Ok((disks, ejectable)) = disks
+                            && (this.places.disks != disks || this.places.ejectable != ejectable)
                         {
                             this.places.disks = disks;
+                            this.places.ejectable = ejectable;
                             cx.notify();
                         }
                     })
@@ -323,7 +333,7 @@ impl Explorer {
             background_action: false,
             clip: None,
             pending_rename: None,
-            places: Places { fixed: fs::places(), pins: None, disks: Vec::new(), pin_busy: false, ejecting: None },
+            places: Places { fixed: fs::places(), pins: None, disks: Vec::new(), ejectable: Vec::new(), pin_busy: false, ejecting: None },
             s3_connections: Vec::new(),
             jobs: Jobs::default(),
             mode: Mode::System,
@@ -518,6 +528,12 @@ impl Explorer {
     /// (el watcher y los listados no deben retener el montaje).
     pub fn eject_disk(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.places.ejecting.is_some() {
+            return;
+        }
+        // Una copia o un movimiento en curso puede estar escribiendo en ese disco: desmontar
+        // fallaría con "ocupado" sin explicar por qué.
+        if self.is_busy() {
+            self.set_notice(jobs::Notice::Info(self.lang.t().eject_busy), cx);
             return;
         }
         if self.source.is_local() && self.cwd.starts_with(&path) {
