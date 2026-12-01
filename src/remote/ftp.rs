@@ -124,7 +124,7 @@ pub fn connect(config: &Connection, secret: Option<&str>) -> io::Result<Box<dyn 
 
 fn entry(file: &Listed) -> Option<RemoteEntry> {
     let name = file.name();
-    if name.is_empty() || name == "." || name == ".." {
+    if !super::safe_name(name) {
         return None;
     }
     // Un symlink en FTP no se puede seguir sin probar: se trata como fichero (RETR lo sigue).

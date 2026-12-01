@@ -222,6 +222,42 @@ impl Explorer {
         let add_server_button = icon_button("server-add", Icon::Plus, s.server_add, self.shortcut(add_server), false, *t)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| commands::run(this, add_server, cx)));
 
+        // Red y dispositivos (GVFS) o nubes (macOS). Lo montado se puede expulsar.
+        let network = self
+            .places
+            .network
+            .iter()
+            .enumerate()
+            .map(|(i, place)| {
+                let active = self.source.is_local() && place.path.as_ref().is_some_and(|p| self.cwd.starts_with(p));
+                let open = place.clone();
+                let link = div()
+                    .id(SharedString::from(format!("net-{i}")))
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(place.name.clone()))
+                    .h(px(34.))
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .text_color(if active { t.text } else { t.muted })
+                    .when(active, |d| d.bg(t.selection).font_weight(FontWeight::MEDIUM))
+                    .when(!active, |d| d.hover(|d| d.bg(t.hover)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_network_place(open.clone(), cx)))
+                    .child(Icon::Globe.el(15.).text_color(if place.path.is_some() { t.accent } else { t.faint }))
+                    .child(div().min_w_0().truncate().child(SharedString::from(place.name.clone())));
+                let eject = place.path.clone().filter(|_| cfg!(target_os = "linux")).map(|path| {
+                    icon_button(SharedString::from(format!("net-eject-{i}")), Icon::Eject, s.eject_disk, "", false, *t)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.eject_disk(path.clone(), cx)))
+                });
+                div().id(SharedString::from(format!("net-row-{i}"))).flex().items_center().gap_0p5().child(link).children(eject)
+            })
+            .collect::<Vec<_>>();
+
         let add = commands::find("s3.add");
         let add_button = icon_button("s3-add", Icon::Plus, s.s3_add, self.shortcut(add), false, *t)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| commands::run(this, add, cx)));
@@ -245,6 +281,9 @@ impl Explorer {
                     .when(connections.is_empty(), |d| d.child(empty(s.s3_no_connections)))
                     .children(connections),
             )
+            .when(!network.is_empty(), |d| {
+                d.child(div().flex_none().child(heading(s.network, t)).children(network))
+            })
             .child(
                 div()
                     .flex_none()

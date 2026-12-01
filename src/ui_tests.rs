@@ -983,3 +983,157 @@ fn tabs_split_panes_and_concurrent_jobs() {
         assert!(e.other.as_ref().unwrap().entries.iter().any(|x| x.name == "one.txt"), "el panel de destino se refresca");
     }).unwrap();
 }
+
+#[test]
+fn quick_look_grid_view_thumbnails_and_tar_extraction() {
+    let _config = crate::config::test_lock();
+    let config = tempfile::tempdir().unwrap();
+    crate::config::set_test_dir(Some(config.path().to_path_buf()));
+    let dir = tempfile::tempdir().unwrap();
+    image::RgbImage::from_pixel(300, 200, image::Rgb([20, 120, 220])).save(dir.path().join("foto.png")).unwrap();
+    std::fs::write(dir.path().join("leeme.txt"), "primera línea\nsegunda").unwrap();
+    // Un .tar.gz con una carpeta dentro.
+    {
+        let file = std::fs::File::create(dir.path().join("datos.tar.gz")).unwrap();
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(file, flate2::Compression::fast()));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(3);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, "datos/x.txt", &b"xyz"[..]).unwrap();
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, dir.path().to_path_buf());
+    app.run_until_parked();
+    let select = |app: &mut HeadlessAppContext, name: &'static str| {
+        handle
+            .update(app, |e, _, _| e.selection.select_only(e.entries.iter().position(|x| x.name == name).unwrap()))
+            .unwrap();
+    };
+
+    // Espacio: vista previa de texto; ↓ pasa a la siguiente entrada; Espacio cierra.
+    select(&mut app, "leeme.txt");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "space")).unwrap();
+    for _ in 0..200 {
+        app.run_until_parked();
+        let ready = handle
+            .update(&mut app, |e, _, _| matches!(&e.modal, Modal::Preview(p) if matches!(p.content, crate::app::preview::PreviewContent::Text(_))))
+            .unwrap();
+        if ready {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    handle.update(&mut app, |e, _, _| {
+        let Modal::Preview(preview) = &e.modal else { panic!("vista previa abierta") };
+        assert!(matches!(&preview.content, crate::app::preview::PreviewContent::Text(t) if t.starts_with("primera")));
+    }).unwrap();
+    screenshot(&mut app, handle, "preview-text");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "space")).unwrap();
+    handle.update(&mut app, |e, _, _| assert!(matches!(e.modal, Modal::None))).unwrap();
+
+    // Ctrl+2: vista de iconos; la miniatura se hace en segundo plano.
+    app.update_window(handle.into(), |_, window, cx| {
+        key(window, cx, "ctrl-2");
+        let _ = window.draw(cx);
+    }).unwrap();
+    let picture = dir.path().join("foto.png");
+    for _ in 0..300 {
+        app.run_until_parked();
+        app.update_window(handle.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .unwrap();
+        let ready = handle
+            .update(&mut app, |e, _, _| matches!(e.thumbs.map.get(&picture), Some(crate::app::preview::Thumb::Ready(_))))
+            .unwrap();
+        if ready {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    handle.update(&mut app, |e, _, _| {
+        assert!(e.grid);
+        assert!(matches!(e.thumbs.map.get(&picture), Some(crate::app::preview::Thumb::Ready(_))), "miniatura hecha");
+        assert!(e.grid_cols.get() >= 2);
+    }).unwrap();
+    screenshot(&mut app, handle, "grid");
+    // En la cuadrícula ↓ salta una fila entera.
+    handle.update(&mut app, |e, _, cx| {
+        e.selection.select_only(0);
+        let cols = e.grid_cols.get();
+        e.move_cursor(e.vertical_step(), false, cx);
+        assert_eq!(e.selection.cursor, cols.min(e.entries.len() - 1));
+    }).unwrap();
+
+    // Extraer el .tar.gz desde la app.
+    select(&mut app, "datos.tar.gz");
+    handle.update(&mut app, |e, _, cx| {
+        let extract = crate::app::commands::find("file.extract");
+        assert!((extract.when)(e), "un .tar.gz se puede extraer");
+        crate::app::commands::run(e, extract, cx);
+    }).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert_eq!(std::fs::read_to_string(dir.path().join("datos/x.txt")).unwrap(), "xyz");
+    crate::config::set_test_dir(None);
+}
+
+#[test]
+fn batch_rename_with_undo_and_permission_toggles() {
+    use std::os::unix::fs::PermissionsExt;
+    let _config = crate::config::test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["IMG_1.jpg", "IMG_2.jpg", "otro.txt"] {
+        std::fs::write(dir.path().join(name), name).unwrap();
+    }
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, dir.path().to_path_buf());
+    app.run_until_parked();
+
+    // Dos seleccionados + F2: renombrar en lote.
+    handle.update(&mut app, |e, _, cx| {
+        let a = e.entries.iter().position(|x| x.name == "IMG_1.jpg").unwrap();
+        let b = e.entries.iter().position(|x| x.name == "IMG_2.jpg").unwrap();
+        e.selection.select_only(a);
+        e.selection.toggle(b, &e.entries);
+        cx.notify();
+    }).unwrap();
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "f2")).unwrap();
+    handle.update(&mut app, |e, _, _| {
+        let Modal::BatchRename(batch) = &mut e.modal else { panic!("F2 con varios abre el renombrado en lote") };
+        batch.set_mode(crate::app::batch::Mode::Template);
+    }).unwrap();
+    screenshot(&mut app, handle, "batch-rename");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "enter")).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(dir.path().join("File 1.jpg").exists() || dir.path().join("Archivo 1.jpg").exists());
+    assert!(!dir.path().join("IMG_1.jpg").exists());
+    // Un solo deshacer los devuelve todos.
+    handle.update(&mut app, |e, _, cx| e.undo_last(cx)).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(dir.path().join("IMG_1.jpg").exists() && dir.path().join("IMG_2.jpg").exists());
+
+    // Propiedades: quitar la escritura al grupo y dar ejecución al propietario.
+    let file = dir.path().join("otro.txt");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664)).unwrap();
+    handle.update(&mut app, |e, _, cx| {
+        e.selection.select_only(e.entries.iter().position(|x| x.name == "otro.txt").unwrap());
+        e.show_properties(cx);
+    }).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |e, _, cx| {
+        e.toggle_permission(0o020, cx);
+        e.toggle_permission(0o100, cx);
+    }).unwrap();
+    screenshot(&mut app, handle, "permissions");
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o744);
+}

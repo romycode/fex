@@ -7,7 +7,7 @@ use super::{
     Explorer,
     connection::{switch, text_box},
     overlays::{button, dialog, filled_button, scrim},
-    text_field::{TextField, mouse_handlers},
+    text_field::TextField,
 };
 use crate::{
     app::{
@@ -172,7 +172,7 @@ impl Explorer {
                 )
                 .child(div().text_color(t.muted).truncate().child(SharedString::from(who)))
                 .child(
-                    mouse_handlers(div(), cx)
+                    super::text_field::field_box(s.password_title, None, cx)
                         .h(px(32.))
                         .px_2()
                         .flex()

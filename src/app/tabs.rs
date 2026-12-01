@@ -252,7 +252,7 @@ impl Explorer {
         let dir = self.cwd.clone();
         let (mode, lang) = (self.mode, self.lang);
         cx.defer(move |cx| {
-            open_window(cx, dir, None, move |explorer| {
+            open_window(cx, dir, None, move |explorer, _| {
                 explorer.mode = mode;
                 explorer.lang = lang;
             });
@@ -266,7 +266,7 @@ pub fn open_window(
     cx: &mut App,
     dir: PathBuf,
     bounds: Option<WindowBounds>,
-    configure: impl FnOnce(&mut Explorer) + 'static,
+    configure: impl FnOnce(&mut Explorer, &mut Context<Explorer>) + 'static,
 ) -> Option<gpui::WindowHandle<Explorer>> {
     let bounds = bounds.unwrap_or_else(|| {
         let saved = crate::prefs::load();
@@ -294,7 +294,7 @@ pub fn open_window(
     cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| {
             let mut explorer = Explorer::new(dir, window, cx);
-            configure(&mut explorer);
+            configure(&mut explorer, cx);
             explorer
         });
         // No cerrar con una operación de ficheros a medias.
@@ -305,4 +305,18 @@ pub fn open_window(
         view
     })
     .ok()
+}
+
+/// Abre una ventana para lo que pide otra aplicación: una carpeta, o la carpeta de un fichero
+/// con él seleccionado.
+pub fn open_target(cx: &mut App, target: crate::integration::Target) {
+    use crate::integration::Target;
+    match target {
+        Target::Folder(dir) => {
+            open_window(cx, dir, None, |_, _| {});
+        }
+        Target::Item { dir, name } => {
+            open_window(cx, dir.clone(), None, move |explorer, cx| explorer.navigate(dir, Some(name), cx));
+        }
+    }
 }

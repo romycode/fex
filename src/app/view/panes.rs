@@ -27,6 +27,9 @@ impl Explorer {
             let active = i == self.active_tab;
             div()
                 .id(SharedString::from(format!("tab-{i}")))
+                .role(gpui::Role::Tab)
+                .aria_label(label.clone())
+                .aria_selected(active)
                 .h(px(30.))
                 .min_w(px(90.))
                 .max_w(px(220.))

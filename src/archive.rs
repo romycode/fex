@@ -20,6 +20,9 @@ use zip::{DateTime, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use crate::ops::{self, OpError, Progress, Report};
 
+pub mod formats;
+pub use formats::Format;
+
 const CHUNK: usize = 256 * 1024;
 
 /// Copia `reader` en `writer` sumando el progreso y atendiendo a la cancelación.
@@ -131,16 +134,24 @@ fn add<W: Write + io::Seek>(zip: &mut ZipWriter<W>, path: &Path, name: &str, pro
 
 // --------------------------------------------------------------- extraer ----
 
-/// Extrae `archive` en `dest`. Si el zip tiene una sola entrada raíz (lo habitual: una carpeta),
-/// se publica tal cual; si no, dentro de una carpeta con el nombre del zip.
+/// Extrae `archive` (zip, tar…, 7z, rar; ver [`Format`]) en `dest`. Si tiene una sola entrada
+/// raíz (lo habitual: una carpeta), se publica tal cual; si no, dentro de una carpeta con el
+/// nombre del archivo sin la extensión.
 pub fn extract(archive: &Path, dest: &Path, progress: Option<&Progress>) -> Report {
     let name = ops::file_name(archive);
+    let Some(format) = Format::detect(archive) else {
+        return failed(name, io::Error::new(io::ErrorKind::Unsupported, "formato de archivo no soportado"));
+    };
     let staging = match tempfile::Builder::new().prefix(".fex-unzip-").tempdir_in(dest) {
         Ok(dir) => dir,
         Err(error) => return failed(name, error),
     };
     let mut report = Report::default();
-    if let Err(error) = unpack(archive, staging.path(), progress, &mut report) {
+    let unpacked = match format {
+        Format::Zip => unpack(archive, staging.path(), progress, &mut report),
+        other => formats::unpack(other, archive, staging.path(), progress, &mut report),
+    };
+    if let Err(error) = unpacked {
         report.errors.push(OpError::Io(name, error));
         return report;
     }
@@ -155,7 +166,7 @@ pub fn extract(archive: &Path, dest: &Path, progress: Option<&Progress>) -> Repo
             ops::publish(&root.path(), dest, &root.file_name().to_string_lossy(), is_dir)
         }
         _ => {
-            let stem = name.strip_suffix(".zip").or_else(|| name.strip_suffix(".ZIP")).unwrap_or(&name).to_owned();
+            let stem = format.stem(&name);
             let staged = staging.keep();
             ops::publish(&staged, dest, &stem, true).inspect_err(|_| {
                 let _ = fs::remove_dir_all(&staged);

@@ -1,7 +1,9 @@
 //! Render con GPUI. Aquí no hay lógica de negocio: solo se lee el estado de [`Explorer`]
 //! y se conectan clics a métodos o a comandos del registro.
 
+mod batch;
 mod connection;
+mod grid;
 mod list;
 mod overlays;
 mod panes;
@@ -145,9 +147,13 @@ impl Render for Explorer {
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
                 this.drop_external(paths, this.source.clone(), &window.modifiers(), cx)
             }))
-            .child(self.render_list(&t, cx));
+            .child(if self.grid { self.render_grid(&t, cx) } else { self.render_list(&t, cx) });
 
         let split = self.other.is_some();
+        // Columnas de la cuadrícula según el ancho disponible (sin barra lateral ni márgenes).
+        let available = window.viewport_size().width.as_f32() - SIDEBAR_W - 64.;
+        let pane = if split { available / 2. } else { available };
+        self.grid_cols.set(((pane - 16.) / (grid::CELL_W + 4.)).floor().max(1.) as usize);
         let active_pane = div()
             .flex_1()
             .min_w_0()
@@ -190,6 +196,8 @@ impl Render for Explorer {
             Modal::Search(_) => Some(self.render_search(&t, cx).into_any_element()),
             Modal::Properties(props) => Some(self.render_properties(props, &t, cx).into_any_element()),
             Modal::Connection(form) => Some(self.render_connection(form, &t, cx).into_any_element()),
+            Modal::BatchRename(batch) => Some(self.render_batch_rename(batch, &t, cx).into_any_element()),
+            Modal::Preview(preview) => Some(self.render_preview(preview, &t, cx).into_any_element()),
             Modal::Server(form) => Some(self.render_server_form(form, &t, cx).into_any_element()),
             Modal::ServerPassword(prompt) => Some(self.render_password_prompt(prompt, &t, cx).into_any_element()),
             Modal::HostKey(prompt) => Some(self.render_host_key(prompt, &t, cx).into_any_element()),

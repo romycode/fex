@@ -25,6 +25,8 @@ pub enum Retry {
     Open(String),
     /// Volver a listar donde se está.
     Reload,
+    /// Montar una dirección de red (smb://…) con el sistema.
+    Network(String),
 }
 
 pub struct PasswordPrompt {
@@ -161,6 +163,7 @@ impl Explorer {
         match retry {
             Retry::Open(name) => self.connect_server(name, cx),
             Retry::Reload => self.reload(Vec::new(), cx),
+            Retry::Network(uri) => self.connect_network(uri, None, cx),
         }
     }
 
@@ -170,6 +173,17 @@ impl Explorer {
         let secret = prompt.input.text.clone();
         if secret.is_empty() {
             self.modal = Modal::ServerPassword(prompt);
+            return;
+        }
+        // Red montada por el sistema: el usuario va en la dirección (smb://ana@nas/…) o es el local.
+        if let Retry::Network(uri) = &prompt.retry {
+            let user = uri
+                .split_once("://")
+                .and_then(|(_, rest)| rest.split_once('@'))
+                .map(|(user, _)| user.to_owned())
+                .unwrap_or_else(|| std::env::var("USER").unwrap_or_default());
+            let credentials = crate::network::Credentials { user, domain: None, password: secret };
+            self.connect_network(uri.clone(), Some(credentials), cx);
             return;
         }
         remote::set_secret(&prompt.connection, Some(secret.clone()));
@@ -202,6 +216,47 @@ impl Explorer {
         }
         self.store_servers(cx);
         self.retry(retry, cx);
+    }
+
+    // ------------------------------------------------------------------ red ----
+
+    /// Monta una dirección de red con el sistema y entra en ella. Si pide contraseña, la pide.
+    pub fn connect_network(&mut self, uri: String, credentials: Option<crate::network::Credentials>, cx: &mut Context<Self>) {
+        self.set_notice(Notice::Info(self.lang.t().connecting), cx);
+        let task = cx.background_spawn({
+            let uri = uri.clone();
+            async move { crate::network::mount(&uri, credentials.as_ref()) }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.jobs.notice = None;
+                match result {
+                    Ok(path) => this.navigate(path, None, cx),
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                        let wrong = this.keychain_tried.contains(&uri);
+                        this.keychain_tried.insert(uri.clone());
+                        this.ask_password(uri.clone(), wrong, Retry::Network(uri), cx);
+                    }
+                    Err(error) => {
+                        let message = format!("{}: {error}", this.lang.t().server_failed);
+                        this.set_notice(Notice::Error(message), cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Un sitio de "Red y dispositivos": si ya está montado se abre; si no, se monta.
+    pub fn open_network_place(&mut self, place: crate::network::Place, cx: &mut Context<Self>) {
+        match (place.path, place.uri) {
+            (Some(path), _) => self.navigate(path, None, cx),
+            (None, Some(uri)) => self.connect_network(uri, None, cx),
+            (None, None) => {}
+        }
     }
 
     // ------------------------------------------------------------ formulario ----

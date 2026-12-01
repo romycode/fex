@@ -270,6 +270,10 @@ impl Explorer {
         }
         let Modal::Location(location) = std::mem::take(&mut self.modal) else { return };
         match location {
+            // smb://, dav://, mtp://…: lo monta el sistema y se entra en su carpeta local.
+            LocationInput::Local(input) if crate::network::is_network_uri(input.text.trim()) => {
+                self.connect_network(input.text.trim().to_owned(), None, cx)
+            }
             LocationInput::Local(input) => self.navigate(self.resolve_local_path(&input.text), None, cx),
             LocationInput::DownloadDestination(input, request) => {
                 self.start_download(request, self.resolve_local_path(&input.text), cx);

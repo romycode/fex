@@ -13,15 +13,18 @@
 mod app;
 mod archive;
 mod backend;
+mod batch_rename;
 mod config;
 mod find;
 mod fs;
 mod history;
 mod i18n;
 mod icons;
+mod integration;
 mod input;
 mod keymap;
 mod launch;
+mod network;
 #[cfg(target_os = "macos")]
 mod macos;
 mod ops;
@@ -33,6 +36,7 @@ mod safe_fs;
 mod search;
 mod sidebar;
 mod theme;
+mod thumbnail;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod trash_view;
 mod undo;
@@ -120,7 +124,15 @@ fn main() {
             _ => dir_arg = Some(a),
         }
     }
-    let dir = start_dir(dir_arg);
+    // Una carpeta, un fichero (se abre su carpeta con él seleccionado) o una URI file://.
+    let target = match dir_arg {
+        Some(arg) => integration::target(&arg),
+        None => integration::Target::Folder(start_dir(None)),
+    };
+    let (dir, select) = match target {
+        integration::Target::Folder(dir) => (dir, None),
+        integration::Target::Item { dir, name } => (dir, Some(name)),
+    };
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
 
     if bench_mode {
@@ -130,8 +142,12 @@ fn main() {
 
     application().with_assets(Assets).run(move |cx: &mut App| {
         eprintln!("[fex] app lista: {:.1} ms", since_start_ms());
-        let window = app::tabs::open_window(cx, dir, None, move |explorer| {
+        let select_dir = dir.clone();
+        let window = app::tabs::open_window(cx, dir, None, move |explorer, cx| {
             eprintln!("[fex] ventana creada: {:.1} ms", since_start_ms());
+            if let Some(name) = select {
+                explorer.navigate(select_dir, Some(name), cx);
+            }
             if let Some(m) = forced_mode {
                 explorer.mode = m;
             }
@@ -150,6 +166,8 @@ fn main() {
                 });
             })
             .ok();
+        #[cfg(target_os = "linux")]
+        app::file_manager1::serve(cx);
         cx.activate(true);
     });
 }

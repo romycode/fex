@@ -36,6 +36,7 @@ pub(super) fn scrim(id: &'static str, framed: bool, t: &Theme, cx: &Context<Expl
 pub(super) fn dialog(id: &'static str, t: &Theme) -> Stateful<Div> {
     div()
         .id(id)
+        .role(gpui::Role::Dialog)
         .flex()
         .flex_col()
         .rounded_xl()
@@ -59,7 +60,17 @@ pub(super) fn filled_button(id: &'static str, label: &'static str, color: gpui::
 }
 
 fn button_base(id: &'static str, label: &'static str) -> Stateful<Div> {
-    div().id(id).h(px(32.)).px_3().flex().items_center().rounded_md().cursor_pointer().child(label)
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .h(px(32.))
+        .px_3()
+        .flex()
+        .items_center()
+        .rounded_md()
+        .cursor_pointer()
+        .child(label)
 }
 
 impl Explorer {
@@ -321,6 +332,49 @@ impl Explorer {
             ));
         }
         let error = props.single.as_ref().and_then(|single| single.as_ref().err()).cloned();
+        // Permisos editables: uno solo, local y que no sea un enlace (chmod seguiría el enlace).
+        let editable = single.filter(|single| single.kind != ItemKind::Symlink && props.paths.len() == 1).map(|single| single.mode);
+        let permission_grid = match editable {
+            None => None,
+            Some(mode) => {
+                let who = [(s.perm_owner, 6), (s.perm_group, 3), (s.perm_others, 0)];
+                let what = [(s.perm_read, 4), (s.perm_write, 2), (s.perm_exec, 1)];
+                let mut rows = vec![
+                    div()
+                        .flex()
+                        .child(div().w(px(120.)))
+                        .children(what.iter().map(|(label, _)| div().w(px(70.)).text_center().text_color(t.muted).child(*label))),
+                ];
+                for (label, shift) in who {
+                    let mut row = div().flex().items_center().child(div().w(px(120.)).text_color(t.muted).child(label));
+                    for (_, value) in what {
+                        let bit = value << shift;
+                        let on = mode & bit != 0;
+                        row = row.child(
+                            div().w(px(70.)).flex().justify_center().child(
+                                div()
+                                    .id(SharedString::from(format!("perm-{bit:o}")))
+                                    .role(gpui::Role::CheckBox)
+                                    .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
+                                    .size(px(18.))
+                                    .rounded_sm()
+                                    .border_1()
+                                    .border_color(if on { t.accent } else { t.border })
+                                    .when(on, |d| d.bg(t.accent))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .when(on, |d| d.child(Icon::Check.el(12.).text_color(gpui::white())))
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_permission(bit, cx))),
+                            ),
+                        );
+                    }
+                    rows.push(row);
+                }
+                Some(div().flex().flex_col().gap_1().text_xs().children(rows))
+            }
+        };
 
         let grid = div().flex().flex_col().gap_1p5().children(rows.into_iter().map(|(label, value)| {
             div()
@@ -343,6 +397,7 @@ impl Explorer {
                 )
                 .when_some(error, |d, error| d.child(div().text_color(t.error).child(SharedString::from(error))))
                 .child(grid)
+                .children(permission_grid)
                 .child(
                     div().pt_2().flex().justify_end().child(button("close-properties", s.close, t).on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -362,7 +417,7 @@ impl Explorer {
 
         let text = super::text_field::TextField::new(cx.entity(), &palette.input, t.text_selection, t.accent)
             .placeholder(s.palette_placeholder, t.faint);
-        let field = super::text_field::mouse_handlers(div(), cx)
+        let field = super::text_field::field_box(s.palette_placeholder, Some(&palette.input.text), cx)
             .h(px(40.))
             .px_3()
             .flex()
@@ -541,7 +596,7 @@ impl Explorer {
         let Modal::Search(search) = &self.modal else { unreachable!("solo se pinta con la búsqueda abierta") };
         let text = super::text_field::TextField::new(cx.entity(), &search.input, t.text_selection, t.accent)
             .placeholder(s.search_placeholder, t.faint);
-        let field = super::text_field::mouse_handlers(div(), cx)
+        let field = super::text_field::field_box(s.search_placeholder, Some(&search.input.text), cx)
             .h(px(40.))
             .px_3()
             .flex()

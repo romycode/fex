@@ -29,6 +29,16 @@ GPUI comes from Zed `main`, pinned to commit `d2a4fb6`. It uses wgpu on Linux an
 - **Copy Path** (`Ctrl+Alt+C`) of the selection, or of the current folder from the menu on an empty area.
 - **Text fields with mouse support**: click places the cursor, drag selects, double click takes the word, triple click everything and `Shift`+click extends. With an IME, the text being composed is underlined and candidates appear below the text. Long texts scroll so the cursor is always visible.
 - **Free space** of the current disk in the status bar; updated after every operation.
+- **Tabs** (`Ctrl+T`, close with `Ctrl+W` or middle click, switch with `Ctrl+Tab` / `Ctrl+PageDown`) and **Open in New Tab** for folders. A background tab keeps its view and refreshes when you come back to it.
+- **Split view** (`F3`): two panes side by side. `Tab` switches pane, `Shift+F5` / `Shift+F6` copy or move the selection to the other pane, and dropping files on it pastes there. The other pane refreshes after each operation.
+- **New window** (`Ctrl+N`).
+- **Several operations at once**, each with its own progress and cancel. The footer adds them up; click it to see the list and stop any one.
+- **Quick Look** (`Space`): images, the start of text files (64 KB) or the item's details. While it is open, `↑`/`↓` move to the next item.
+- **Icon view** (`Ctrl+2`; list view `Ctrl+1`) and **thumbnails** of images in both views. Thumbnails are made in the background, three at a time, and stored in the standard freedesktop cache (`~/.cache/thumbnails`), so they are shared with Nautilus, Dolphin and others and redone when the file changes.
+- **Rename several** (`F2` with several selected): replace text, number with a template (`Holidays {n}`, keeping the extension) or change case, with a live preview. It refuses to apply if any new name clashes, so nothing is overwritten and a single undo restores every name.
+- **Permissions** in Properties: read/write/execute checkboxes for owner, group and others, applied at once.
+- **Network and devices** (Linux, through GVFS): type `smb://server/share`, `dav://…`, `mtp://…` and the like in the path bar (`Ctrl+L`) to mount it and go in. Mounted shares, phones and cameras appear in the sidebar and can be ejected. Everything goes through GVFS's local folder, so copy, undo and the rest work as on local disks. On macOS, `smb://` and `afp://` are mounted with the system dialog, and `~/Library/CloudStorage` (iCloud, Google Drive, Dropbox, OneDrive…) is listed in the sidebar.
+- **Desktop integration**: `fex FILE` or `fex file:///…` opens the folder with the file selected. On Linux fex serves `org.freedesktop.FileManager1` (what Firefox, Chromium and others use for "Show in folder") when no other file manager already does, and **Use as Default File Manager** in the palette runs `xdg-mime`. **Open With…** also works on macOS (pick the application).
 - **Remembers your preferences** between sessions: hidden files, sort order, theme, language (only if you changed it; otherwise it is detected from the system) and window size or whether it was maximized. They are saved in `~/.config/fex/prefs` (`~/Library/Application Support/fex/prefs` on macOS). `--light`, `--dark` and `--lang=` apply only to that session and do not change what is saved.
 - Light and dark theme. In Auto mode it follows the system appearance and switches live. It can be forced with `--light`/`--dark` or with the button.
 - Sidebar with the user's usual directories, and clickable breadcrumbs.
@@ -49,7 +59,7 @@ GPUI comes from Zed `main`, pinned to commit `d2a4fb6`. It uses wgpu on Linux an
   - permanent deletion with confirmation. Does not follow symlinks.
   - inline rename: selects the name without the extension, like Nautilus.
   - new folder and new empty file (`Ctrl+Alt+N`), which go straight into rename mode.
-  - **compress** the selection into a zip (`x.zip`, or `Archive.zip` if there are several) and **extract here** a `.zip` (context menu or palette). Preserves permissions, dates and symlinks. The zip is written to a temporary file and the extracted content to a temporary folder, and they are published whole, under another name if theirs is taken. If the zip has a single root folder it is extracted as is. Rejects entries that escape the destination (`../`), strips setuid/setgid and creates symlinks last. Encrypted zips are not supported.
+  - **compress** the selection into a zip (`x.zip`, or `Archive.zip` if there are several) and **extract here** zip, tar, tar.gz, tar.xz, tar.zst, tar.bz2, 7z, single `.gz`/`.xz`/`.zst`/`.bz2` files, and rar if `unrar` is installed (context menu or palette). Preserves permissions, dates and symlinks. The zip is written to a temporary file and the extracted content to a temporary folder, and they are published whole, under another name if theirs is taken. If the zip has a single root folder it is extracted as is. Rejects entries that escape the destination (`../`), strips setuid/setgid and creates symlinks last. Encrypted zips are not supported.
   - duplicate (`Ctrl+Shift+D`): copies the selection into the same folder, as `x (copy).txt`.
 - **System clipboard**: copying leaves the paths as text. Pasting accepts paths and `file://` URIs, Nautilus/GNOME entries on Linux and files copied from Finder on macOS.
 - **Undo (Ctrl+Z)** and **redo** (`Ctrl+Shift+Z` / `Ctrl+Y`), with a 50-step stack. Redo covers copy, move, rename and trash; any new action clears the redo stack. It checks the identity and metadata of the affected tree before reverting copy, move, rename and folder creation:
@@ -98,6 +108,13 @@ Shortcuts on Linux:
 | `Ctrl+Alt+C` | copy path |
 | `Ctrl+I` / `Alt+⏎` | properties |
 | `F4` | open terminal here |
+| `Ctrl+T` · `Ctrl+W` · `Ctrl+Tab` | new tab · close tab · next tab |
+| `Ctrl+N` | new window |
+| `F3` · `Tab` | split view · switch pane |
+| `Shift+F5` · `Shift+F6` | copy · move to the other pane |
+| `Space` | Quick Look |
+| `Ctrl+1` · `Ctrl+2` | list view · icon view |
+| `F2` with several selected | rename several |
 | right click | context menu |
 | `Esc` | close menu / clear selection |
 | `Ctrl+K` / `Ctrl+Shift+P` | command palette |
@@ -382,13 +399,18 @@ It reads the endpoint, keys and CA from `~/.aws/emulator/9297/` (another directo
 
 Not included yet:
 
-- MIME-based icons (currently by extension) and thumbnails
+- MIME-based icons (currently by extension); thumbnails only for images
 - redo for new folders and files, for paste-with-replace and for S3
+- resuming interrupted transfers
+- an `org.freedesktop.FileManager1` activation file (the service only works while fex is running)
 - copying between different S3 connections, and between S3 and an SFTP/FTP server
 - editing remote files in place (a local copy is opened) and thumbnails or search inside servers
 - SSH server certificates (host keys only) and `ProxyJump`/`Match` from `~/.ssh/config`
 - content search
-- tabs
+- creating 7z or tar archives (only zip)
+- screen-reader testing: lists, tabs, dialogs, buttons and text fields expose roles, names and selection through AccessKit (AT-SPI / macOS AX), but nobody has tried it with Orca or VoiceOver yet
+
+See [SECURITY.md](SECURITY.md) for the threat model and known gaps.
 
 ## License
 

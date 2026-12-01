@@ -62,12 +62,12 @@ impl Explorer {
         out
     }
 
-    fn render_trail(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+    fn render_trail(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         if let Modal::Find(find) = &self.modal {
             let s = self.lang.t();
             let text = super::text_field::TextField::new(cx.entity(), &find.input, t.text_selection, t.accent);
             let border = if find.missing { t.error } else { t.accent };
-            return super::text_field::mouse_handlers(div(), cx)
+            return super::text_field::field_box(s.find, Some(&find.input.text), cx)
                 .flex_1()
                 .min_w_0()
                 .h(px(34.))
@@ -91,7 +91,8 @@ impl Explorer {
                         .text_xs()
                         .text_color(if find.missing { t.error } else { t.faint })
                         .child(if find.missing { s.no_match } else { s.find_hint }),
-                );
+                )
+                .into_any_element();
         }
         if let Modal::Location(location) = &self.modal {
             let (input, placeholder) = match location {
@@ -99,7 +100,7 @@ impl Explorer {
                 LocationInput::DownloadDestination(input, _) => (input, Some(self.lang.t().download_destination)),
             };
             let text = super::text_field::TextField::new(cx.entity(), input, t.text_selection, t.accent);
-            return super::text_field::mouse_handlers(div(), cx)
+            return super::text_field::field_box(self.lang.t().go_to, Some(&input.text), cx)
                 .flex_1()
                 .min_w_0()
                 .h(px(34.))
@@ -114,7 +115,8 @@ impl Explorer {
                 .bg(t.path_bg)
                 .cursor_text()
                 .when_some(placeholder, |d, label| d.child(div().flex_none().mr_2().text_color(t.muted).child(label)))
-                .child(div().flex_1().min_w_0().child(text));
+                .child(div().flex_1().min_w_0().child(text))
+                .into_any_element();
         }
 
         let crumbs = self.crumbs();
@@ -161,7 +163,7 @@ impl Explorer {
                     .child(label),
             );
         }
-        trail
+        trail.into_any_element()
     }
 
     pub(super) fn render_toolbar(&self, t: &Theme, cx: &mut Context<Self>) -> Div {

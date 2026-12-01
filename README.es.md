@@ -29,6 +29,16 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
 - **Copiar ruta** (`Ctrl+Alt+C`) de la selección, o de la carpeta actual desde el menú de una zona vacía.
 - **Campos de texto con ratón**: clic coloca el cursor, arrastrar selecciona, doble clic toma la palabra, triple clic todo y `Shift`+clic amplía. Con IME, lo que se compone va subrayado y los candidatos salen bajo el texto. Los textos largos se desplazan para que el cursor siempre se vea.
 - **Espacio libre** del disco actual en la barra de estado; se actualiza tras cada operación.
+- **Pestañas** (`Ctrl+T`, cerrar con `Ctrl+W` o clic central, cambiar con `Ctrl+Tab` / `Ctrl+RePág`) y **Abrir en una pestaña nueva** para carpetas. Una pestaña de fondo conserva su vista y se refresca al volver a ella.
+- **Dos paneles** (`F3`): `Tab` cambia de panel, `Mayús+F5` / `Mayús+F6` copian o mueven la selección al otro panel, y soltar archivos en él los pega ahí. El otro panel se refresca tras cada operación.
+- **Nueva ventana** (`Ctrl+N`).
+- **Varias operaciones a la vez**, cada una con su progreso y su cancelar. El pie las suma; un clic despliega la lista para parar cualquiera.
+- **Vista previa** (`Espacio`): imágenes, el principio de los ficheros de texto (64 KB) o los datos del elemento. Con ella abierta, `↑`/`↓` pasan al siguiente.
+- **Vista de iconos** (`Ctrl+2`; lista `Ctrl+1`) y **miniaturas** de imágenes en las dos vistas. Se hacen en segundo plano, tres a la vez, y se guardan en la caché estándar de freedesktop (`~/.cache/thumbnails`): se comparten con Nautilus, Dolphin y demás, y se rehacen si el fichero cambia.
+- **Renombrar varios** (`F2` con varios seleccionados): reemplazar texto, numerar con una plantilla (`Vacaciones {n}`, conservando la extensión) o cambiar mayúsculas, con vista previa en vivo. No aplica si algún nombre nuevo choca, así que nunca pisa nada y un solo deshacer los devuelve todos.
+- **Permisos** en Propiedades: casillas de leer, escribir y ejecutar para propietario, grupo y otros, que se aplican al momento.
+- **Red y dispositivos** (Linux, con GVFS): escribe `smb://servidor/carpeta`, `dav://…`, `mtp://…` y similares en la barra de ruta (`Ctrl+L`) para montarlo y entrar. Lo montado, los teléfonos y las cámaras aparecen en la barra lateral y se pueden expulsar. Todo pasa por la carpeta local de GVFS, así que copiar, deshacer y lo demás funcionan como en local. En macOS, `smb://` y `afp://` se montan con el diálogo del sistema, y `~/Library/CloudStorage` (iCloud, Google Drive, Dropbox, OneDrive…) aparece en la barra lateral.
+- **Integración con el escritorio**: `fex FICHERO` o `fex file:///…` abre su carpeta con él seleccionado. En Linux fex sirve `org.freedesktop.FileManager1` (lo que usan Firefox, Chromium y otros para «Mostrar en la carpeta») si ningún otro explorador lo hace ya, y **Usar como explorador predeterminado** en la paleta ejecuta `xdg-mime`. **Abrir con…** también funciona en macOS (eliges la aplicación).
 - **Recuerda tus preferencias** entre sesiones: ocultos, orden, tema, idioma (solo si lo cambiaste; si no, se detecta del sistema) y tamaño de la ventana o si estaba maximizada. Se guardan en `~/.config/fex/prefs` (`~/Library/Application Support/fex/prefs` en macOS). `--light`, `--dark` y `--lang=` valen solo para esa sesión y no cambian lo guardado.
 - Tema claro y oscuro. En modo Auto sigue la apariencia del sistema y cambia en caliente. Se puede forzar con `--light`/`--dark` o con el botón.
 - Barra lateral con los directorios habituales del usuario y migas de pan clicables.
@@ -49,7 +59,7 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
   - borrado permanente con confirmación. No sigue symlinks.
   - renombrado en línea: selecciona el nombre sin extensión, como Nautilus.
   - nueva carpeta y nuevo archivo vacío (`Ctrl+Alt+N`), que entran directamente en modo renombrar.
-  - **comprimir** la selección en zip (`x.zip`, o `Archivo.zip` si son varios) y **extraer aquí** un `.zip` (menú contextual o paleta). Conserva permisos, fechas y symlinks. El zip se escribe en un temporal y lo extraído en una carpeta temporal, y se publican enteros con otro nombre si el suyo está ocupado. Si el zip tiene una sola carpeta raíz se extrae tal cual. Rechaza entradas que salen del destino (`../`), quita setuid/setgid y crea los symlinks al final. Zips cifrados no.
+  - **comprimir** la selección en zip (`x.zip`, o `Archivo.zip` si son varios) y **extraer aquí** zip, tar, tar.gz, tar.xz, tar.zst, tar.bz2, 7z, ficheros sueltos `.gz`/`.xz`/`.zst`/`.bz2`, y rar si está instalado `unrar` (menú contextual o paleta). Conserva permisos, fechas y symlinks. El zip se escribe en un temporal y lo extraído en una carpeta temporal, y se publican enteros con otro nombre si el suyo está ocupado. Si el zip tiene una sola carpeta raíz se extrae tal cual. Rechaza entradas que salen del destino (`../`), quita setuid/setgid y crea los symlinks al final. Zips cifrados no.
   - duplicar (`Ctrl+Shift+D`): copia la selección en la misma carpeta, como `x (copia).txt`.
 - **Portapapeles del sistema**: al copiar deja las rutas como texto. Al pegar acepta rutas y URI `file://`, entradas de Nautilus/GNOME en Linux y archivos copiados desde Finder en macOS.
 - **Deshacer (Ctrl+Z)** y **rehacer** (`Ctrl+Shift+Z` / `Ctrl+Y`), con una pila de 50 pasos. Rehacer cubre copiar, mover, renombrar y papelera; cualquier acción nueva vacía la pila de rehacer. Comprueba la identidad y los metadatos del árbol afectado antes de revertir copiar, mover, renombrar y crear carpetas:
@@ -98,6 +108,13 @@ Atajos en Linux:
 | `Ctrl+Alt+C` | copiar ruta |
 | `Ctrl+I` / `Alt+⏎` | propiedades |
 | `F4` | abrir terminal aquí |
+| `Ctrl+T` · `Ctrl+W` · `Ctrl+Tab` | pestaña nueva · cerrar pestaña · siguiente |
+| `Ctrl+N` | nueva ventana |
+| `F3` · `Tab` | dos paneles · cambiar de panel |
+| `Mayús+F5` · `Mayús+F6` | copiar · mover al otro panel |
+| `Espacio` | vista previa |
+| `Ctrl+1` · `Ctrl+2` | vista de lista · vista de iconos |
+| `F2` con varios seleccionados | renombrar varios |
 | clic derecho | menú contextual |
 | `Esc` | cerrar menú / quitar selección |
 | `Ctrl+K` / `Ctrl+Shift+P` | paleta de comandos |
@@ -382,13 +399,17 @@ Lee el endpoint, las claves y la CA de `~/.aws/emulator/9297/` (otro directorio 
 
 No incluye todavía:
 
-- iconos por MIME (ahora por extensión) y miniaturas
+- iconos por MIME (ahora por extensión); miniaturas solo de imágenes
 - rehacer de carpetas y archivos nuevos, de pegar reemplazando y de S3
+- reanudar transferencias cortadas
+- un fichero de activación de `org.freedesktop.FileManager1` (el servicio solo funciona con fex abierto)
 - copiar entre conexiones S3 distintas, y entre S3 y un servidor SFTP/FTP
 - editar ficheros remotos en sitio (se abre una copia local) y miniaturas o búsqueda dentro de servidores
 - certificados de servidor SSH (solo claves de host) y `ProxyJump`/`Match` de `~/.ssh/config`
 - búsqueda por contenido
-- pestañas
+- probarlo con lector de pantalla: listas, pestañas, diálogos, botones y campos exponen rol, nombre y selección por AccessKit (AT-SPI / AX de macOS), pero nadie lo ha probado aún con Orca ni VoiceOver
+
+Ver [SECURITY.md](SECURITY.md) (en inglés) para el modelo de amenazas y lo pendiente.
 
 ## Licencia
 

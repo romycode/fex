@@ -213,6 +213,17 @@ impl Element for TextField {
     }
 }
 
+/// Contenedor de un campo de texto: rol, nombre y valor para los lectores de pantalla
+/// (sin valor en las contraseñas) y los eventos de ratón.
+pub fn field_box(label: &'static str, value: Option<&str>, cx: &mut gpui::Context<Explorer>) -> gpui::Stateful<gpui::Div> {
+    let element = gpui::div().id("text-field").role(gpui::Role::TextInput).aria_label(label);
+    let element = match value {
+        Some(value) => element.aria_value(SharedString::from(value.to_owned())),
+        None => element,
+    };
+    mouse_handlers(element, cx)
+}
+
 /// Eventos de ratón del campo (en el contenedor, que es más alto que la línea de texto).
 pub fn mouse_handlers<E: InteractiveElement>(element: E, cx: &mut gpui::Context<Explorer>) -> E {
     element
