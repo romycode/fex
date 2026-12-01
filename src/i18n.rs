@@ -63,6 +63,15 @@ impl Lang {
         }
     }
 
+    /// "3 operaciones en curso"
+    pub fn running_jobs(self, n: usize) -> String {
+        match self {
+            Lang::Es => format!("{n} operaciones en curso"),
+            Lang::Ca => format!("{n} operacions en curs"),
+            Lang::En => format!("{n} operations running"),
+        }
+    }
+
     /// Tiempo restante de un trabajo: "quedan 2 min".
     pub fn remaining(self, secs: u64) -> String {
         let span = match secs {
@@ -360,6 +369,16 @@ pub struct Strings {
     pub connect: &'static str,
     pub remember_password: &'static str,
     pub opening_copy: &'static str,
+    pub new_tab: &'static str,
+    pub open_in_new_tab: &'static str,
+    pub close_tab: &'static str,
+    pub next_tab: &'static str,
+    pub previous_tab: &'static str,
+    pub split_view: &'static str,
+    pub other_pane: &'static str,
+    pub copy_to_other_pane: &'static str,
+    pub move_to_other_pane: &'static str,
+    pub new_window: &'static str,
     pub eject_disk: &'static str,
     pub ejecting: &'static str,
     pub ejected: &'static str,
@@ -562,6 +581,16 @@ static ES: Strings = Strings {
     connect: "Conectar",
     remember_password: "Recordar en el llavero del sistema",
     opening_copy: "Abriendo una copia local (los cambios no vuelven al servidor)…",
+    new_tab: "Nueva pestaña",
+    open_in_new_tab: "Abrir en una pestaña nueva",
+    close_tab: "Cerrar pestaña",
+    next_tab: "Pestaña siguiente",
+    previous_tab: "Pestaña anterior",
+    split_view: "Dos paneles",
+    other_pane: "Ir al otro panel",
+    copy_to_other_pane: "Copiar al otro panel",
+    move_to_other_pane: "Mover al otro panel",
+    new_window: "Nueva ventana",
     eject_disk: "Expulsar",
     ejecting: "Expulsando…",
     ejected: "Disco expulsado: ya se puede retirar",
@@ -768,6 +797,16 @@ static CA: Strings = Strings {
     connect: "Connecta",
     remember_password: "Recorda-la al clauer del sistema",
     opening_copy: "S’està obrint una còpia local (els canvis no tornen al servidor)…",
+    new_tab: "Pestanya nova",
+    open_in_new_tab: "Obre en una pestanya nova",
+    close_tab: "Tanca la pestanya",
+    next_tab: "Pestanya següent",
+    previous_tab: "Pestanya anterior",
+    split_view: "Dos panells",
+    other_pane: "Vés a l’altre panell",
+    copy_to_other_pane: "Copia a l’altre panell",
+    move_to_other_pane: "Mou a l’altre panell",
+    new_window: "Finestra nova",
     eject_disk: "Expulsa",
     ejecting: "Expulsant…",
     ejected: "Disc expulsat: ja es pot retirar",
@@ -974,6 +1013,16 @@ static EN: Strings = Strings {
     connect: "Connect",
     remember_password: "Remember in the system keychain",
     opening_copy: "Opening a local copy (changes are not sent back to the server)…",
+    new_tab: "New Tab",
+    open_in_new_tab: "Open in New Tab",
+    close_tab: "Close Tab",
+    next_tab: "Next Tab",
+    previous_tab: "Previous Tab",
+    split_view: "Split View",
+    other_pane: "Switch Pane",
+    copy_to_other_pane: "Copy to Other Pane",
+    move_to_other_pane: "Move to Other Pane",
+    new_window: "New Window",
     eject_disk: "Eject",
     ejecting: "Ejecting…",
     ejected: "Drive ejected: safe to remove",

@@ -128,6 +128,10 @@ impl Prefs {
 
 /// Lee las preferencias. Sin fichero o ilegible: todo por defecto.
 pub fn load() -> Prefs {
+    #[cfg(test)]
+    if !crate::config::has_test_dir() {
+        return Prefs::default();
+    }
     crate::config::file(FILE_NAME)
         .and_then(std::fs::read_to_string)
         .map(|text| Prefs::parse(&text))

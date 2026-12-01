@@ -126,6 +126,26 @@ pub static COMMANDS: &[Command] = &[
         .icon(Icon::ArrowRight)
         .keys(&["alt-right", "mac:mod-]"])
         .when(|e| e.history.can_go_forward()),
+    cmd("tab.new", |s| s.new_tab, |e, cx| e.new_tab(None, cx)).icon(Icon::Plus).keys(&["mod-t"]),
+    cmd("tab.open", |s| s.open_in_new_tab, |e, cx| e.open_in_new_tab(cx))
+        .icon(Icon::Folder)
+        .when(|e| e.cursor_entry().is_some_and(|entry| entry.kind.is_dir())),
+    cmd("tab.close", |s| s.close_tab, |e, cx| e.close_active_tab(cx)).icon(Icon::Close).keys(&["mod-w"]).when(|e| e.tab_count() > 1),
+    cmd("tab.next", |s| s.next_tab, |e, cx| e.cycle_tab(1, cx)).keys(&["ctrl-tab", "mod-pagedown"]).when(|e| e.tab_count() > 1),
+    cmd("tab.previous", |s| s.previous_tab, |e, cx| e.cycle_tab(-1, cx))
+        .keys(&["ctrl-shift-tab", "mod-pageup"])
+        .when(|e| e.tab_count() > 1),
+    cmd("view.split", |s| s.split_view, |e, cx| e.toggle_split(cx)).icon(Icon::Columns).keys(&["f3"]).checked(|e| e.other.is_some()),
+    cmd("pane.focus_other", |s| s.other_pane, |e, cx| e.focus_other_pane(cx)).keys(&["tab"]).when(|e| e.other.is_some()),
+    cmd("pane.copy", |s| s.copy_to_other_pane, |e, cx| e.paste_into_other_pane(crate::ops::Op::Copy, cx))
+        .icon(Icon::Copy)
+        .keys(&["shift-f5"])
+        .when(|e| e.other.as_ref().is_some_and(|o| o.source.capabilities().write) && has_items(e)),
+    cmd("pane.move", |s| s.move_to_other_pane, |e, cx| e.paste_into_other_pane(crate::ops::Op::Move, cx))
+        .icon(Icon::Cut)
+        .keys(&["shift-f6"])
+        .when(|e| e.other.as_ref().is_some_and(|o| o.source.capabilities().write) && e.caps().write && has_items(e)),
+    cmd("app.new_window", |s| s.new_window, |e, cx| e.new_window(cx)).icon(Icon::Plus).keys(&["mod-n"]),
     cmd("nav.open_with", |s| s.open_with, |e, cx| e.open_with(cx)).icon(Icon::Open).when(|e| e.can_open_with()),
     cmd("nav.terminal", |s| s.open_terminal, |e, cx| e.open_terminal(cx))
         .icon(Icon::Terminal)
@@ -243,7 +263,7 @@ pub static COMMANDS: &[Command] = &[
         .when(|e| e.caps().download && e.can_start_job() && has_items(e)),
     cmd("job.cancel", |s| s.cancel_job, |e, cx| e.cancel_job(cx))
         .icon(Icon::Close)
-        .when(|e| e.is_busy() && !e.jobs.progress.is_cancelled()),
+        .when(|e| e.jobs.busy.iter().any(|running| !running.progress.is_cancelled())),
     cmd("places.pin", |s| s.pin_folder, |e, cx| e.toggle_pin(cx))
         .icon(Icon::Pin)
         .keys(&["mod-d"])
@@ -268,6 +288,7 @@ use MenuItem::{Cmd, Separator, Single};
 /// Menú al hacer clic derecho sobre una fila.
 pub static ITEM_MENU: &[MenuItem] = &[
     Single("nav.open"),
+    Single("tab.open"),
     Single("nav.open_with"),
     Separator,
     Cmd("file.download"),

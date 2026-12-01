@@ -4,6 +4,7 @@
 mod connection;
 mod list;
 mod overlays;
+mod panes;
 mod server;
 mod sidebar;
 mod status;
@@ -146,6 +147,27 @@ impl Render for Explorer {
             }))
             .child(self.render_list(&t, cx));
 
+        let split = self.other.is_some();
+        let active_pane = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .rounded_xl()
+            .border_1()
+            // Con dos paneles, el que tiene el teclado se distingue por el borde.
+            .border_color(if split { t.accent } else { t.border })
+            .bg(t.bg)
+            .overflow_hidden()
+            .child(self.render_column_header(&t, cx))
+            .child(body);
+        let other_pane = self.render_other_pane(&t, cx);
+        let panes = div().mx_3().flex_1().min_h_0().flex().gap_2().map(|d| match (other_pane, self.active_left) {
+            (Some(other), true) => d.child(active_pane).child(other),
+            (Some(other), false) => d.child(other).child(active_pane),
+            (None, _) => d.child(active_pane),
+        });
         let main = div()
             .flex_1()
             .min_w_0()
@@ -153,21 +175,9 @@ impl Render for Explorer {
             .flex()
             .flex_col()
             .child(self.render_toolbar(&t, cx))
-            .child(
-                div()
-                    .mx_3()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .rounded_xl()
-                    .border_1()
-                    .border_color(t.border)
-                    .bg(t.bg)
-                    .overflow_hidden()
-                    .child(self.render_column_header(&t, cx))
-                    .child(body),
-            )
+            .children(self.render_tab_bar(&t, cx))
+            .child(panes)
+            .children(self.render_jobs_list(&t, cx))
             .child(self.render_footer(&t, cx));
 
         let menu = self.menu.as_ref().map(|m| self.render_menu(m, &t, cx));

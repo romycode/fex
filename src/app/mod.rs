@@ -19,6 +19,7 @@ mod navigation;
 mod s3_connections;
 pub mod server_form;
 pub(crate) mod servers;
+pub mod tabs;
 pub mod selection;
 mod tools;
 mod view;
@@ -231,6 +232,15 @@ pub struct Explorer {
     /// Atrás / Adelante.
     pub history: crate::history::History<Location>,
 
+    // ------------------------------------------------------------ vistas
+    /// Pestañas, en orden. La activa es `None`: su estado son los campos de arriba.
+    pub tabs: Vec<Option<tabs::View>>,
+    pub active_tab: usize,
+    /// El otro panel, si la vista está dividida en dos.
+    pub other: Option<tabs::View>,
+    /// La vista activa es la de la izquierda (con dos paneles).
+    pub active_left: bool,
+
     // ------------------------------------------------------------ interacción
     pub selection: Selection,
     pub modal: Modal,
@@ -361,6 +371,10 @@ impl Explorer {
             status_count: None,
             free_space: None,
             history: Default::default(),
+            tabs: vec![None],
+            active_tab: 0,
+            other: None,
+            active_left: true,
             selection: Selection::default(),
             modal: Modal::None,
             framed: false,

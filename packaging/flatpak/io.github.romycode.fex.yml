@@ -1,0 +1,67 @@
+# Flatpak manifest for fex, built from source.
+#
+# Offline builds: flatpak-builder runs the build without network access, so
+# every cargo dependency (crates.io and the pinned GPUI git checkout from Zed)
+# must be listed as a source. Generate cargo-sources.json next to this file
+# with flatpak-cargo-generator before building (see README.md here):
+#
+#   python3 flatpak-cargo-generator.py ../../Cargo.lock -o cargo-sources.json
+#
+# Build:
+#   flatpak-builder --user --install --force-clean build-dir io.github.romycode.fex.yml
+id: io.github.romycode.fex
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: fex
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # SFTP, FTP and S3 connections.
+  - --share=network
+  # A file manager needs to browse the whole host file system.
+  - --filesystem=host
+  # Passwords in the system keychain (Secret Service / GNOME Keyring / KWallet).
+  - --talk-name=org.freedesktop.secrets
+  # fex provides the FileManager1 D-Bus service itself, so it owns the name
+  # instead of talking to another file manager.
+  - --own-name=org.freedesktop.FileManager1
+  # Ejecting drives with `gio mount -e`.
+  - --talk-name=org.gtk.vfs.*
+  # SFTP authentication through ssh-agent.
+  - --socket=ssh-auth
+  # Portals (org.freedesktop.portal.*, used by "Open With…") are reachable by default.
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  - name: fex
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/fex/cargo
+        CARGO_NET_OFFLINE: 'true'
+    # Flatpak only exports desktop files and icons whose names start with the
+    # app id. The repository keeps the plain `fex` names used by the tarball
+    # installer, so flatpak-builder renames them at install time:
+    # fex.desktop -> io.github.romycode.fex.desktop, and Icon=fex ->
+    # Icon=io.github.romycode.fex (also renaming the icon file).
+    rename-desktop-file: fex.desktop
+    rename-icon: fex
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline build --release --locked --verbose
+      - install -Dm755 target/release/fex /app/bin/fex
+      - install -Dm644 packaging/linux/fex.desktop /app/share/applications/fex.desktop
+      # TODO: fex has no dedicated app icon yet. scripts/package.sh ships
+      # assets/icons/folder.svg as fex.svg, so the same file is used here.
+      # Replace it when a real app icon exists.
+      - install -Dm644 assets/icons/folder.svg /app/share/icons/hicolor/scalable/apps/fex.svg
+      - install -Dm644 LICENSE /app/share/licenses/io.github.romycode.fex/LICENSE
+    sources:
+      - type: dir
+        path: ../..
+      - cargo-sources.json

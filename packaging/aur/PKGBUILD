@@ -1,0 +1,46 @@
+# Maintainer: TODO <TODO>
+pkgname=fex-git
+pkgver=0.2.0.beta.1.r0.g0000000
+pkgrel=1
+pkgdesc='File manager for Linux and macOS built with GPUI'
+arch=('x86_64' 'aarch64')
+url='https://github.com/romycode/fex'
+license=('MIT')
+depends=('libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig')
+makedepends=('cargo' 'git' 'clang' 'cmake' 'pkgconf')
+provides=('fex')
+conflicts=('fex')
+options=('!lto')
+source=("$pkgname::git+https://github.com/romycode/fex.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$pkgname"
+  if git describe --long --tags >/dev/null 2>&1; then
+    git describe --long --tags | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+  else
+    printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  fi
+}
+
+prepare() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --release --locked --frozen
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 target/release/fex "$pkgdir/usr/bin/fex"
+  install -Dm644 packaging/linux/fex.desktop "$pkgdir/usr/share/applications/fex.desktop"
+  # No dedicated app icon yet: reuse the one scripts/package.sh ships as fex.svg.
+  install -Dm644 assets/icons/folder.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/fex.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

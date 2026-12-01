@@ -17,7 +17,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libzstd-dev pkg-config clang cmake mesa-vulkan-drivers
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libzstd-dev pkg-config clang cmake mesa-vulkan-drivers
       - name: Install Rust
         run: rustup toolchain install 1.98.1 --profile minimal
       - name: Test

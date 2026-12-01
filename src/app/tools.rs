@@ -360,9 +360,10 @@ impl Explorer {
 
     /// "Vaciar papelera": la primera vez pide confirmación; la segunda borra para siempre.
     pub fn empty_trash(&mut self, cx: &mut Context<Self>) {
+        let can_start = self.can_start_job();
         let Modal::Trash(view) = &mut self.modal else { return };
         let Some(Ok(entries)) = &view.entries else { return };
-        if entries.is_empty() || !self.jobs.busy.is_empty() {
+        if entries.is_empty() || !can_start {
             return;
         }
         if !view.confirm_empty {

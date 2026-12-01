@@ -48,10 +48,9 @@ use std::{
     time::Instant,
 };
 
-use gpui::{App, AppContext, Bounds, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size};
+use gpui::App;
 use gpui_platform::application;
 
-use app::Explorer;
 use i18n::Lang;
 use icons::Assets;
 use theme::Mode;
@@ -131,64 +130,26 @@ fn main() {
 
     application().with_assets(Assets).run(move |cx: &mut App| {
         eprintln!("[fex] app lista: {:.1} ms", since_start_ms());
-        // Tamaño de la última vez, sin salirse de la pantalla.
-        let saved = prefs::load();
-        let (mut width, mut height) = saved.window.unwrap_or((1000., 640.));
-        if let Some(display) = cx.primary_display() {
-            let screen = display.bounds().size;
-            width = width.min(screen.width.as_f32());
-            height = height.min(screen.height.as_f32());
-        }
-        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-        let window_bounds =
-            if saved.maximized == Some(true) { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) };
-        let options = WindowOptions {
-            window_background: WindowBackgroundAppearance::Transparent,
-            ..Default::default()
-        };
-        #[cfg(target_os = "macos")]
-        let options = {
-            let mut options = options;
-            if let Some(titlebar) = &mut options.titlebar {
-                // Let the frame reach the top edge while keeping the native controls.
-                titlebar.appears_transparent = true;
+        let window = app::tabs::open_window(cx, dir, None, move |explorer| {
+            eprintln!("[fex] ventana creada: {:.1} ms", since_start_ms());
+            if let Some(m) = forced_mode {
+                explorer.mode = m;
             }
-            options
-        };
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(window_bounds),
-                app_id: Some("fex".into()),
-                ..options
-            },
-            move |window, cx| {
-                eprintln!("[fex] ventana creada: {:.1} ms", since_start_ms());
-                let view = cx.new(|cx| {
-                    let mut e = Explorer::new(dir, window, cx);
-                    if let Some(m) = forced_mode {
-                        e.mode = m;
-                    }
-                    if let Some(l) = forced_lang {
-                        e.lang = l;
-                    }
-                    e
-                });
-                let closing_view = view.downgrade();
-                window.on_window_should_close(cx, move |_, cx| {
-                    closing_view.upgrade().is_none_or(|view| !view.read(cx).is_busy())
-                });
-                let focus = view.read(cx).focus.clone();
-                window.focus(&focus, cx);
+            if let Some(l) = forced_lang {
+                explorer.lang = l;
+            }
+        })
+        .expect("no se pudo abrir la ventana");
+        window
+            .update(cx, |_, window, _| {
                 window.on_next_frame(move |_window, cx| {
                     eprintln!("[fex] primer frame: {:.1} ms", since_start_ms());
                     if exit_after_first_frame {
                         cx.quit();
                     }
                 });
-                view
-            },
-        )
-        .expect("no se pudo abrir la ventana");
+            })
+            .ok();
         cx.activate(true);
     });
 }
