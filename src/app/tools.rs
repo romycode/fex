@@ -61,7 +61,21 @@ impl Explorer {
     }
 
     pub fn can_open_with(&self) -> bool {
-        cfg!(target_os = "linux") && self.cursor_file().is_some()
+        self.cursor_file().is_some()
+    }
+
+    /// Hace de fex el explorador predeterminado para carpetas (Linux, `xdg-mime`).
+    pub fn set_default_file_manager(&mut self, cx: &mut Context<Self>) {
+        let task = cx.background_spawn(async { crate::integration::set_default_file_manager() });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(()) => this.set_notice(Notice::Info(this.lang.t().default_set), cx),
+                Err(error) => this.set_notice(Notice::Error(format!("xdg-mime: {error}")), cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn open_with(&mut self, cx: &mut Context<Self>) {
@@ -69,6 +83,22 @@ impl Explorer {
         #[cfg(target_os = "linux")]
         if let Some(path) = self.cursor_file() {
             self.launch(move || launch::open_with(&path), cx);
+        }
+        // macOS: elegir la aplicación (un .app) con el selector del sistema y abrir con `open -a`.
+        #[cfg(target_os = "macos")]
+        if let Some(path) = self.cursor_file() {
+            let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: true,
+                directories: true,
+                multiple: false,
+                prompt: Some(self.lang.t().choose_app.into()),
+            });
+            cx.spawn(async move |this, cx| {
+                let Ok(Ok(Some(mut apps))) = receiver.await else { return };
+                let Some(app) = apps.pop() else { return };
+                this.update(cx, |this, cx| this.launch(move || launch::open_with_app(&app, &path), cx)).ok();
+            })
+            .detach();
         }
         cx.notify();
     }
@@ -360,9 +390,10 @@ impl Explorer {
 
     /// "Vaciar papelera": la primera vez pide confirmación; la segunda borra para siempre.
     pub fn empty_trash(&mut self, cx: &mut Context<Self>) {
+        let can_start = self.can_start_job();
         let Modal::Trash(view) = &mut self.modal else { return };
         let Some(Ok(entries)) = &view.entries else { return };
-        if entries.is_empty() || !self.jobs.busy.is_empty() {
+        if entries.is_empty() || !can_start {
             return;
         }
         if !view.confirm_empty {
@@ -380,6 +411,32 @@ impl Explorer {
             |_| None,
             cx,
         );
+    }
+
+    // ------------------------------------------------------------- permisos ----
+
+    /// Alterna un bit de permisos (`0o400`, `0o200`…) del elemento de Propiedades.
+    pub fn toggle_permission(&mut self, bit: u32, cx: &mut Context<Self>) {
+        let Modal::Properties(props) = &self.modal else { return };
+        let [path] = props.paths.as_slice() else { return };
+        let Some(Ok(single)) = &props.single else { return };
+        let mode = (single.mode ^ bit) & 0o7777;
+        let path = path.clone();
+        let result = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
+        };
+        match result {
+            Ok(()) => {
+                if let Modal::Properties(props) = &mut self.modal
+                    && let Some(Ok(single)) = &mut props.single
+                {
+                    single.mode = (single.mode & !0o7777) | mode;
+                }
+            }
+            Err(error) => self.set_notice(Notice::Error(format!("chmod: {error}")), cx),
+        }
+        cx.notify();
     }
 
     // ------------------------------------------------------------- buscar ----

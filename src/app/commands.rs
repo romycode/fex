@@ -108,6 +108,9 @@ fn has_items(e: &Explorer) -> bool {
 /// Todos los comandos. El orden importa para resolver atajos compartidos.
 pub static COMMANDS: &[Command] = &[
     // ------------------------------------------------------------- navegación
+    // En la cuadrícula, ←/→ mueven el cursor (en la lista abren y suben).
+    cmd("cursor.left", no_label, |e, cx| e.move_cursor(-1, false, cx)).keys(&["left", "h"]).when(|e| e.grid).hidden(),
+    cmd("cursor.right", no_label, |e, cx| e.move_cursor(1, false, cx)).keys(&["right", "l"]).when(|e| e.grid).hidden(),
     cmd("nav.open", |s| s.open, |e, cx| e.open_cursor(cx))
         .icon(Icon::Open)
         .keys(&["enter", "right", "l"])
@@ -126,6 +129,32 @@ pub static COMMANDS: &[Command] = &[
         .icon(Icon::ArrowRight)
         .keys(&["alt-right", "mac:mod-]"])
         .when(|e| e.history.can_go_forward()),
+    cmd("tab.new", |s| s.new_tab, |e, cx| e.new_tab(None, cx)).icon(Icon::Plus).keys(&["mod-t"]),
+    cmd("tab.open", |s| s.open_in_new_tab, |e, cx| e.open_in_new_tab(cx))
+        .icon(Icon::Folder)
+        .when(|e| e.cursor_entry().is_some_and(|entry| entry.kind.is_dir())),
+    cmd("tab.close", |s| s.close_tab, |e, cx| e.close_active_tab(cx)).icon(Icon::Close).keys(&["mod-w"]).when(|e| e.tab_count() > 1),
+    cmd("tab.next", |s| s.next_tab, |e, cx| e.cycle_tab(1, cx)).keys(&["ctrl-tab", "mod-pagedown"]).when(|e| e.tab_count() > 1),
+    cmd("tab.previous", |s| s.previous_tab, |e, cx| e.cycle_tab(-1, cx))
+        .keys(&["ctrl-shift-tab", "mod-pageup"])
+        .when(|e| e.tab_count() > 1),
+    cmd("view.preview", |s| s.quick_look, |e, cx| e.toggle_preview(cx)).icon(Icon::Eye).keys(&["space"]).when(|e| e.cursor_entry().is_some()),
+    cmd("view.list", |s| s.view_list, |e, cx| e.set_grid(false, cx)).icon(Icon::List).keys(&["mod-1"]).checked(|e| !e.grid),
+    cmd("view.grid", |s| s.view_grid, |e, cx| e.set_grid(true, cx)).icon(Icon::Grid).keys(&["mod-2"]).checked(|e| e.grid),
+    cmd("view.split", |s| s.split_view, |e, cx| e.toggle_split(cx)).icon(Icon::Columns).keys(&["f3"]).checked(|e| e.other.is_some()),
+    cmd("pane.focus_other", |s| s.other_pane, |e, cx| e.focus_other_pane(cx)).keys(&["tab"]).when(|e| e.other.is_some()),
+    cmd("pane.copy", |s| s.copy_to_other_pane, |e, cx| e.paste_into_other_pane(crate::ops::Op::Copy, cx))
+        .icon(Icon::Copy)
+        .keys(&["shift-f5"])
+        .when(|e| e.other.as_ref().is_some_and(|o| o.source.capabilities().write) && has_items(e)),
+    cmd("pane.move", |s| s.move_to_other_pane, |e, cx| e.paste_into_other_pane(crate::ops::Op::Move, cx))
+        .icon(Icon::Cut)
+        .keys(&["shift-f6"])
+        .when(|e| e.other.as_ref().is_some_and(|o| o.source.capabilities().write) && e.caps().write && has_items(e)),
+    cmd("app.set_default", |s| s.set_default_file_manager, |e, cx| e.set_default_file_manager(cx))
+        .icon(Icon::Folder)
+        .when(|_| cfg!(target_os = "linux")),
+    cmd("app.new_window", |s| s.new_window, |e, cx| e.new_window(cx)).icon(Icon::Plus).keys(&["mod-n"]),
     cmd("nav.open_with", |s| s.open_with, |e, cx| e.open_with(cx)).icon(Icon::Open).when(|e| e.can_open_with()),
     cmd("nav.terminal", |s| s.open_terminal, |e, cx| e.open_terminal(cx))
         .icon(Icon::Terminal)
@@ -159,8 +188,8 @@ pub static COMMANDS: &[Command] = &[
     cmd("app.reload_keymap", |s| s.reload_keymap, |e, cx| e.reload_keymap(cx)).icon(Icon::Refresh),
     cmd("app.quit", |s| s.quit, |_, cx| cx.quit()).keys(&["mod-q", "q"]).when(|e| e.jobs.busy.is_empty()),
     // -------------------------------------------------------------- selección
-    cmd("cursor.down", no_label, |e, cx| e.move_cursor(1, false, cx)).keys(&["down", "j"]).hidden(),
-    cmd("cursor.up", no_label, |e, cx| e.move_cursor(-1, false, cx)).keys(&["up", "k"]).hidden(),
+    cmd("cursor.down", no_label, |e, cx| e.move_cursor(e.vertical_step(), false, cx)).keys(&["down", "j"]).hidden(),
+    cmd("cursor.up", no_label, |e, cx| e.move_cursor(-e.vertical_step(), false, cx)).keys(&["up", "k"]).hidden(),
     cmd("cursor.page_down", no_label, |e, cx| e.move_cursor(25, false, cx)).keys(&["pagedown"]).hidden(),
     cmd("cursor.page_up", no_label, |e, cx| e.move_cursor(-25, false, cx)).keys(&["pageup"]).hidden(),
     cmd("cursor.first", no_label, |e, cx| e.move_cursor(isize::MIN, false, cx)).keys(&["home", "g"]).hidden(),
@@ -183,6 +212,10 @@ pub static COMMANDS: &[Command] = &[
         .keys(&["mod-c"])
         .when(has_items),
     cmd("file.paste", |s| s.paste, |e, cx| e.paste(cx)).icon(Icon::Paste).keys(&["mod-v"]).when(writable),
+    cmd("file.batch_rename", |s| s.batch_rename, |e, cx| e.start_batch_rename(cx))
+        .icon(Icon::Pencil)
+        .keys(&["f2"])
+        .when(|e| e.source.is_local() && e.caps().write && e.selection.marked_len() > 1),
     cmd("file.rename", |s| s.rename, |e, cx| e.start_rename(cx))
         .icon(Icon::Pencil)
         .keys(&["f2"])
@@ -208,7 +241,7 @@ pub static COMMANDS: &[Command] = &[
             e.source.is_local()
                 && e.caps().write
                 && e.can_start_job()
-                && e.cursor_entry().is_some_and(|entry| super::file_ops::is_zip(std::path::Path::new(&entry.name)))
+                && e.cursor_entry().is_some_and(|entry| super::file_ops::is_archive(std::path::Path::new(&entry.name)))
         }),
     cmd("file.copy_path", |s| s.copy_path, |e, cx| e.copy_path(cx))
         .icon(Icon::Link)
@@ -243,7 +276,7 @@ pub static COMMANDS: &[Command] = &[
         .when(|e| e.caps().download && e.can_start_job() && has_items(e)),
     cmd("job.cancel", |s| s.cancel_job, |e, cx| e.cancel_job(cx))
         .icon(Icon::Close)
-        .when(|e| e.is_busy() && !e.jobs.progress.is_cancelled()),
+        .when(|e| e.jobs.busy.iter().any(|running| !running.progress.is_cancelled())),
     cmd("places.pin", |s| s.pin_folder, |e, cx| e.toggle_pin(cx))
         .icon(Icon::Pin)
         .keys(&["mod-d"])
@@ -268,6 +301,7 @@ use MenuItem::{Cmd, Separator, Single};
 /// Menú al hacer clic derecho sobre una fila.
 pub static ITEM_MENU: &[MenuItem] = &[
     Single("nav.open"),
+    Single("tab.open"),
     Single("nav.open_with"),
     Separator,
     Cmd("file.download"),
@@ -281,6 +315,7 @@ pub static ITEM_MENU: &[MenuItem] = &[
     Cmd("file.extract"),
     Separator,
     Single("file.rename"),
+    Cmd("file.batch_rename"),
     Separator,
     Cmd("file.trash"),
     Cmd("file.delete"),
@@ -397,7 +432,10 @@ mod tests {
         use keymap::{Chord, Platform};
         // Atajos compartidos a propósito: local vs. S3.
         // Papelera vs. borrado permanente: el segundo solo responde donde no hay papelera.
-        const SHARED: &[&str] = &["mod-d", "mod-l", "delete", "mod-backspace"];
+        // F2: renombrar en lote si hay varios marcados (va antes), si no, renombrar.
+        // ←/→ (y h/l): en la cuadrícula mueven el cursor; en la lista suben y abren
+        // (cursor.left/right van antes y solo responden con la cuadrícula).
+        const SHARED: &[&str] = &["mod-d", "mod-l", "delete", "mod-backspace", "left", "right", "h", "l", "f2"];
         for platform in [Platform::Linux, Platform::Mac] {
             let mut owners: std::collections::HashMap<Chord, Vec<&str>> = Default::default();
             for command in COMMANDS {

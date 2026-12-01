@@ -1,190 +1,209 @@
-# fex — explorador de archivos (Rust + GPUI)
+**English** · [Español](README.es.md)
+
+# fex — file manager (Rust + GPUI)
 
 > [!WARNING]
-> **Proyecto de prueba desarrollado al 100 % por IA.** El código, los iconos, los tests y esta documentación se han desarrollado con asistentes de IA a partir de las indicaciones de una persona. La versión 0.2.0-beta.1 está en fase de validación para uso diario.
+> **Test project developed 100% by AI.** The code, icons, tests and this documentation were written by AI assistants following a person's instructions. Version 0.2.0-beta.1 is being validated for daily use.
 
-Plataformas: **Linux con Wayland** y **macOS en Apple Silicon (arm64)**. El objetivo de arranque en Linux es **< 200 ms desde exec hasta el primer frame**.
+Platforms: **Linux (Wayland and X11)** and **macOS on Apple Silicon (arm64)**. The startup target on Linux is **< 200 ms from exec to the first frame**.
 
-GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal en macOS.
+GPUI comes from Zed `main`, pinned to commit `d2a4fb6`. It uses wgpu on Linux and Metal on macOS.
 
-## Qué hace
+## What it does
 
-- **Paleta de comandos** (`Ctrl+K` / `⌘K`): busca y ejecuta cualquier acción disponible, con su atajo.
-- Lista virtualizada (`uniform_list`): solo se pintan las filas visibles, aguanta 100k+ entradas.
-- La ventana pinta primero y el listado llega después (`background_spawn`).
-- El listado no hace `stat`: usa `d_type` vía `file_type()`. Tamaño y fecha llegan en una segunda pasada en background.
-- Descarta resultados de navegaciones obsoletas mediante un contador de generación.
-- Al subir de nivel, mantiene seleccionado el directorio del que vienes.
-- Abre los ficheros con la aplicación predeterminada del sistema y avisa si no se pueden abrir. **Abrir con…** pregunta la aplicación mediante el portal de freedesktop (Linux).
-- **Atrás y Adelante** (`Alt+←`/`Alt+→`, `⌘[`/`⌘]` en macOS, o los botones laterales del ratón), con la fila de la que saliste seleccionada al volver.
-- **Buscar en la carpeta** (`Ctrl+F` o `/`): el cursor salta a la primera entrada que empieza por lo escrito, o que lo contiene; `↑`/`↓` recorren las coincidencias, `Enter` se queda ahí y `Esc` vuelve a donde estabas.
-- **Propiedades** (`Ctrl+I`): tipo, tamaño total y contenido de las carpetas (recorrido en un hilo propio, sin seguir symlinks, que se corta al cerrar), fechas, permisos y propietario.
-- **Abrir terminal aquí** (`F4`): usa `$TERMINAL`, `xdg-terminal-exec` o la primera terminal conocida que esté instalada; en macOS, Terminal.
-- **Buscar en subcarpetas** (`Ctrl+Shift+F`): busca por nombre bajo la carpeta actual mientras escribes (todas las palabras, sin distinguir mayúsculas). Recorre en anchura, sin seguir symlinks ni salir del disco, en un hilo propio. `Enter` abre la carpeta o va al fichero con él seleccionado. Máximo 2.000 resultados.
-- **Arrastrar y soltar**: filas hacia carpetas de la lista o de la barra lateral, archivos desde otras aplicaciones hacia fex y desde fex hacia otras aplicaciones. En el mismo disco mueve y entre discos copia; `Ctrl` fuerza copiar y `Shift` mover (`⌥` y `⌘` en macOS).
-- **Papelera** en la barra lateral: lista lo que hay (nombre, carpeta de origen, cuándo), restaura sin sobrescribir y vacía con doble confirmación. En macOS abre `~/.Trash`.
-- **Expulsar discos** con el botón de los discos extraíbles (USB, tarjetas o montados por el escritorio en `/media` y `/run/media`; los internos no lo muestran). Prueba `gio mount -e`, después `udisksctl`, `fusermount -u` si es FUSE y `umount`; `diskutil eject` en macOS. Cada intento tiene tiempo límite (60 s para `gio`, que puede pedir permiso; 20 s el resto). No expulsa con una operación de archivos en curso, y si estás dentro del disco vuelve antes a la carpeta personal. Nunca fuerza: con ficheros abiertos falla y lo dice.
-- **Copiar ruta** (`Ctrl+Alt+C`) de la selección, o de la carpeta actual desde el menú de una zona vacía.
-- **Campos de texto con ratón**: clic coloca el cursor, arrastrar selecciona, doble clic toma la palabra, triple clic todo y `Shift`+clic amplía. Con IME, lo que se compone va subrayado y los candidatos salen bajo el texto. Los textos largos se desplazan para que el cursor siempre se vea.
-- **Espacio libre** del disco actual en la barra de estado; se actualiza tras cada operación.
-- **Recuerda tus preferencias** entre sesiones: ocultos, orden, tema, idioma (solo si lo cambiaste; si no, se detecta del sistema) y tamaño de la ventana o si estaba maximizada. Se guardan en `~/.config/fex/prefs` (`~/Library/Application Support/fex/prefs` en macOS). `--light`, `--dark` y `--lang=` valen solo para esa sesión y no cambian lo guardado.
-- Tema claro y oscuro. En modo Auto sigue la apariencia del sistema y cambia en caliente. Se puede forzar con `--light`/`--dark` o con el botón.
-- Barra lateral con los directorios habituales del usuario y migas de pan clicables.
-- **Carpetas fijadas** en la barra lateral. Fija la carpeta actual con el botón de la chincheta o con `Ctrl+D`. Los accesos se guardan entre sesiones.
-- **Discos** muestra los volúmenes montados accesibles desde el explorador y refresca el listado automáticamente.
-- Idiomas: español, catalán e inglés. Se detecta de `LC_ALL`/`LC_MESSAGES`/`LANG`/`LANGUAGE`; se fuerza con `--lang=ca|es|en` o se cambia en caliente con `i` o el botón del pie. Son tablas estáticas en `src/i18n.rs`, sin coste de arranque.
-- **Refresco automático** con `notify`, debounce de 150 ms y como mucho ~2,5 refrescos/s. Conserva selección y scroll. Si borran el directorio actual, sube al primer ancestro que exista.
-- **Operaciones de ficheros**, todas en background y sin bloquear la UI:
-  - copiar, cortar y pegar, también en recursivo. Los symlinks se copian como symlinks. Entre sistemas de ficheros distintos, mover = copiar + borrar.
-  - si un nombre ya existe en el destino pregunta: **reemplazar** (lo existente va a la papelera; deshacer lo restaura), **omitir**, **mantener ambos** (renombra a `x (2).txt`) o, si es carpeta sobre carpeta, **fusionar**: combina los contenidos y los archivos repetidos se reemplazan (lo anterior a la papelera). Al mover, la carpeta de origen se quita solo si queda vacía. Deshacer lo devuelve todo. En S3 siempre renombra.
-  - copia a un directorio temporal y publica el resultado completo mediante un renombrado exclusivo. Los nombres ocupados generan otro nombre, incluso con copias concurrentes.
-  - conserva nombres no UTF-8, permisos, fecha de modificación y atributos extendidos de archivos y directorios.
-  - al mover entre discos comprueba el origen antes de eliminarlo. Si el borrado falla, informa de la copia completa y de la ruta del origen.
-  - muestra bytes copiados, total, porcentaje con barra y tiempo restante (el total se calcula antes de empezar; con origen en S3 solo bytes), y un resumen persistente de los errores. Permite reintentar los elementos fallidos cuyo destino sigue sin publicarse.
-  - procesa una operación de archivos cada vez, en un hilo propio, y espera a que termine para permitir cerrar la ventana.
-  - se puede cancelar desde el pie de la ventana o la paleta. Lo copiado a medias se descarta y lo pendiente queda para reintentar.
-  - papelera del sistema mediante freedesktop en Linux y Foundation en macOS.
-  - borrado permanente con confirmación. No sigue symlinks.
-  - renombrado en línea: selecciona el nombre sin extensión, como Nautilus.
-  - nueva carpeta y nuevo archivo vacío (`Ctrl+Alt+N`), que entran directamente en modo renombrar.
-  - **comprimir** la selección en zip (`x.zip`, o `Archivo.zip` si son varios) y **extraer aquí** un `.zip` (menú contextual o paleta). Conserva permisos, fechas y symlinks. El zip se escribe en un temporal y lo extraído en una carpeta temporal, y se publican enteros con otro nombre si el suyo está ocupado. Si el zip tiene una sola carpeta raíz se extrae tal cual. Rechaza entradas que salen del destino (`../`), quita setuid/setgid y crea los symlinks al final. Zips cifrados no.
-  - duplicar (`Ctrl+Shift+D`): copia la selección en la misma carpeta, como `x (copia).txt`.
-- **Portapapeles del sistema**: al copiar deja las rutas como texto. Al pegar acepta rutas y URI `file://`, entradas de Nautilus/GNOME en Linux y archivos copiados desde Finder en macOS.
-- **Deshacer (Ctrl+Z)** y **rehacer** (`Ctrl+Shift+Z` / `Ctrl+Y`), con una pila de 50 pasos. Rehacer cubre copiar, mover, renombrar y papelera; cualquier acción nueva vacía la pila de rehacer. Comprueba la identidad y los metadatos del árbol afectado antes de revertir copiar, mover, renombrar y crear carpetas:
-  - papelera → restaura desde la papelera.
-  - mover/cortar → lo devuelve a su sitio.
-  - renombrar → recupera el nombre anterior.
-  - copiar → manda las copias a la papelera (no las borra).
-  - nueva carpeta → la quita si sigue como quedó al crearla o nombrarla. Crear y nombrar cuentan como un solo paso.
-  - nuevo archivo → lo quita si sigue vacío y sin cambios. Crear y nombrar también son un solo paso.
-  - duplicar → como copiar.
-  - Nunca sobrescribe: si el sitio original está ocupado, avisa y no hace nada. El borrado permanente no se puede deshacer.
-- Entrada de rutas con `Ctrl+L` / `⌘L`, con soporte de rutas absolutas, relativas, `~` y `~/`.
-- Ordenación por nombre, tamaño o fecha al pulsar las cabeceras. Conserva las carpetas primero y la selección actual.
-- Selección múltiple (Ctrl/Shift + clic, Shift + flechas, Ctrl+A) y menú contextual.
-- Iconos SVG propios en `assets/icons/`, embebidos en el binario con `include_bytes!` y teñidos con el color del tema.
+- **Command palette** (`Ctrl+K` / `⌘K`): find and run any available action, shown with its shortcut.
+- Virtualized list (`uniform_list`): only visible rows are painted; it handles 100k+ entries.
+- The window paints first and the listing arrives afterwards (`background_spawn`).
+- Listing does not call `stat`: it uses `d_type` via `file_type()`. Size and date arrive in a second pass in the background.
+- Results from stale navigations are discarded using a generation counter.
+- When going up a level, the directory you came from stays selected.
+- Opens files with the system's default application and tells you if they cannot be opened. **Open With…** asks for the application through the freedesktop portal (Linux).
+- **Back and Forward** (`Alt+←`/`Alt+→`, `⌘[`/`⌘]` on macOS, or the mouse side buttons), with the row you left selected when you come back.
+- **Search in folder** (`Ctrl+F` or `/`): the cursor jumps to the first entry that starts with what you typed, or that contains it; `↑`/`↓` step through the matches, `Enter` stays there and `Esc` returns to where you were.
+- **Properties** (`Ctrl+I`): type, total size and contents of folders (walked on its own thread, without following symlinks, and stopped when the dialog closes), dates, permissions and owner.
+- **Open Terminal Here** (`F4`): uses `$TERMINAL`, `xdg-terminal-exec` or the first known terminal that is installed; on macOS, Terminal.
+- **Search in subfolders** (`Ctrl+Shift+F`): searches by name under the current folder as you type (all words, case-insensitive). Walks breadth-first, without following symlinks or leaving the disk, on its own thread. `Enter` opens the folder or goes to the file with it selected. At most 2,000 results.
+- **Drag and drop**: rows onto folders in the list or the sidebar, files from other applications into fex and from fex into other applications. On the same disk it moves and across disks it copies; `Ctrl` forces copy and `Shift` forces move (`⌥` and `⌘` on macOS).
+- **Trash** in the sidebar: lists what is in it (name, original folder, when), restores without overwriting and empties with a double confirmation. On macOS it opens `~/.Trash`.
+- **Eject drives** with the button on removable drives (USB, cards, or drives mounted by the desktop under `/media` and `/run/media`; internal drives do not show it). It tries `gio mount -e`, then `udisksctl`, `fusermount -u` if it is FUSE, and `umount`; `diskutil eject` on macOS. Each attempt has a time limit (60 s for `gio`, which may ask for permission; 20 s for the rest). It does not eject while a file operation is running, and if you are inside the drive it first goes back to your home folder. It never forces: with open files it fails and says so.
+- **Copy Path** (`Ctrl+Alt+C`) of the selection, or of the current folder from the menu on an empty area.
+- **Text fields with mouse support**: click places the cursor, drag selects, double click takes the word, triple click everything and `Shift`+click extends. With an IME, the text being composed is underlined and candidates appear below the text. Long texts scroll so the cursor is always visible.
+- **Free space** of the current disk in the status bar; updated after every operation.
+- **Tabs** (`Ctrl+T`, close with `Ctrl+W` or middle click, switch with `Ctrl+Tab` / `Ctrl+PageDown`) and **Open in New Tab** for folders. A background tab keeps its view and refreshes when you come back to it.
+- **Split view** (`F3`): two panes side by side. `Tab` switches pane, `Shift+F5` / `Shift+F6` copy or move the selection to the other pane, and dropping files on it pastes there. The other pane refreshes after each operation.
+- **New window** (`Ctrl+N`).
+- **Several operations at once**, each with its own progress and cancel. The footer adds them up; click it to see the list and stop any one.
+- **Quick Look** (`Space`): images, the start of text files (64 KB) or the item's details. While it is open, `↑`/`↓` move to the next item.
+- **Icon view** (`Ctrl+2`; list view `Ctrl+1`) and **thumbnails** of images in both views. Thumbnails are made in the background, three at a time, and stored in the standard freedesktop cache (`~/.cache/thumbnails`), so they are shared with Nautilus, Dolphin and others and redone when the file changes.
+- **Rename several** (`F2` with several selected): replace text, number with a template (`Holidays {n}`, keeping the extension) or change case, with a live preview. It refuses to apply if any new name clashes, so nothing is overwritten and a single undo restores every name.
+- **Permissions** in Properties: read/write/execute checkboxes for owner, group and others, applied at once.
+- **Network and devices** (Linux, through GVFS): type `smb://server/share`, `dav://…`, `mtp://…` and the like in the path bar (`Ctrl+L`) to mount it and go in. Mounted shares, phones and cameras appear in the sidebar and can be ejected. Everything goes through GVFS's local folder, so copy, undo and the rest work as on local disks. On macOS, `smb://` and `afp://` are mounted with the system dialog, and `~/Library/CloudStorage` (iCloud, Google Drive, Dropbox, OneDrive…) is listed in the sidebar.
+- **Desktop integration**: `fex FILE` or `fex file:///…` opens the folder with the file selected. On Linux fex serves `org.freedesktop.FileManager1` (what Firefox, Chromium and others use for "Show in folder") when no other file manager already does, and **Use as Default File Manager** in the palette runs `xdg-mime`. **Open With…** also works on macOS (pick the application).
+- **Remembers your preferences** between sessions: hidden files, sort order, theme, language (only if you changed it; otherwise it is detected from the system) and window size or whether it was maximized. They are saved in `~/.config/fex/prefs` (`~/Library/Application Support/fex/prefs` on macOS). `--light`, `--dark` and `--lang=` apply only to that session and do not change what is saved.
+- Light and dark theme. In Auto mode it follows the system appearance and switches live. It can be forced with `--light`/`--dark` or with the button.
+- Sidebar with the user's usual directories, and clickable breadcrumbs.
+- **Pinned folders** in the sidebar. Pin the current folder with the pin button or with `Ctrl+D`. Pins are saved between sessions.
+- **Drives** shows the mounted volumes reachable from the file manager and refreshes the list automatically.
+- Languages: Spanish, Catalan and English. Detected from `LC_ALL`/`LC_MESSAGES`/`LANG`/`LANGUAGE`; forced with `--lang=ca|es|en` or switched live with `i` or the footer button. They are static tables in `src/i18n.rs`, with no startup cost.
+- **Automatic refresh** with `notify`, 150 ms debounce and at most ~2.5 refreshes/s. Keeps selection and scroll. If the current directory is deleted, it goes up to the first ancestor that exists.
+- **File operations**, all in the background without blocking the UI:
+  - copy, cut and paste, recursively too. Symlinks are copied as symlinks. Across different file systems, move = copy + delete.
+  - if a name already exists at the destination it asks: **replace** (the existing item goes to the trash; undo restores it), **skip**, **keep both** (renames to `x (2).txt`) or, for a folder onto a folder, **merge**: combines the contents and duplicate files are replaced (the old ones go to the trash). When moving, the source folder is removed only if it ends up empty. Undo brings everything back. On S3 it always renames.
+  - copies to a temporary directory and publishes the complete result with an exclusive rename. Taken names produce another name, even with concurrent copies.
+  - preserves non-UTF-8 names, permissions, modification time and extended attributes of files and directories.
+  - when moving across disks it checks the source before deleting it. If the deletion fails, it reports the complete copy and the source path.
+  - shows bytes copied, total, percentage with a bar and time remaining (the total is computed before starting; with an S3 source, bytes only), and a persistent summary of errors. Lets you retry the failed items whose destination has still not been published.
+  - processes one file operation at a time, on its own thread, and waits for it to finish before allowing the window to close.
+  - can be cancelled from the window footer or the palette. Half-copied data is discarded and what is pending is left for retry.
+  - system trash via freedesktop on Linux and Foundation on macOS.
+  - permanent deletion with confirmation. Does not follow symlinks.
+  - inline rename: selects the name without the extension, like Nautilus.
+  - new folder and new empty file (`Ctrl+Alt+N`), which go straight into rename mode.
+  - **compress** the selection into a zip (`x.zip`, or `Archive.zip` if there are several) and **extract here** zip, tar, tar.gz, tar.xz, tar.zst, tar.bz2, 7z, single `.gz`/`.xz`/`.zst`/`.bz2` files, and rar if `unrar` is installed (context menu or palette). Preserves permissions, dates and symlinks. The zip is written to a temporary file and the extracted content to a temporary folder, and they are published whole, under another name if theirs is taken. If the zip has a single root folder it is extracted as is. Rejects entries that escape the destination (`../`), strips setuid/setgid and creates symlinks last. Encrypted zips are not supported.
+  - duplicate (`Ctrl+Shift+D`): copies the selection into the same folder, as `x (copy).txt`.
+- **System clipboard**: copying leaves the paths as text. Pasting accepts paths and `file://` URIs, Nautilus/GNOME entries on Linux and files copied from Finder on macOS.
+- **Undo (Ctrl+Z)** and **redo** (`Ctrl+Shift+Z` / `Ctrl+Y`), with a 50-step stack. Redo covers copy, move, rename and trash; any new action clears the redo stack. It checks the identity and metadata of the affected tree before reverting copy, move, rename and folder creation:
+  - trash → restores from the trash.
+  - move/cut → puts it back where it was.
+  - rename → restores the previous name.
+  - copy → sends the copies to the trash (does not delete them).
+  - new folder → removes it if it is still as it was when created or named. Creating and naming count as a single step.
+  - new file → removes it if it is still empty and unchanged. Creating and naming are also a single step.
+  - duplicate → like copy.
+  - It never overwrites: if the original location is taken, it warns and does nothing. Permanent deletion cannot be undone.
+- Path entry with `Ctrl+L` / `⌘L`, supporting absolute and relative paths, `~` and `~/`.
+- Sort by name, size or date by clicking the headers. Keeps folders first and the current selection.
+- Multiple selection (Ctrl/Shift + click, Shift + arrows, Ctrl+A) and context menu.
+- Custom SVG icons in `assets/icons/`, embedded in the binary with `include_bytes!` and tinted with the theme color.
 
-Atajos en Linux:
+Shortcuts on Linux:
 
-| Tecla | Acción |
+| Key | Action |
 |---|---|
-| `↑` `↓` / `j` `k` | mover |
-| `PgUp` `PgDn` `Home`/`g` `End` | saltar |
-| `⏎` `→` `l` / doble click | abrir |
-| `⌫` `←` `h` | subir |
-| `.` | mostrar/ocultar ocultos |
-| `t` | tema: Auto → Claro → Oscuro |
-| `i` | idioma: ES → CA → EN |
-| `Alt+↑` | subir |
-| `Ctrl+C` `Ctrl+X` `Ctrl+V` | copiar / cortar / pegar |
-| `Ctrl+Z` | deshacer (hasta 50 pasos) |
-| `Ctrl+Shift+Z` / `Ctrl+Y` | rehacer |
-| `Ctrl+Shift+F` | buscar en subcarpetas |
-| `Ctrl+A` · `Shift+↑↓` · Ctrl/Shift+clic | seleccionar |
-| `F2` | renombrar (`⏎` confirma, `Esc` cancela) |
-| `Supr` | mover a la papelera |
-| `Shift+Supr` | eliminar permanentemente (pide confirmación) |
-| `Ctrl+Shift+N` | nueva carpeta |
-| `F5` / `Ctrl+R` | actualizar |
-| `Ctrl+H` / `.` | ocultos |
-| `Ctrl+D` | fijar o desfijar la carpeta actual |
-| `Ctrl+L` | escribir una ruta (`Enter` abre, `Esc` cancela) |
-| `Alt+←` `Alt+→` · botones laterales del ratón | atrás / adelante |
-| `Ctrl+F` / `/` | buscar en la carpeta |
-| `Ctrl+Alt+N` | nuevo archivo |
-| `Ctrl+Shift+D` | duplicar |
-| `Ctrl+Alt+C` | copiar ruta |
-| `Ctrl+I` / `Alt+⏎` | propiedades |
-| `F4` | abrir terminal aquí |
-| clic derecho | menú contextual |
-| `Esc` | cerrar menú / quitar selección |
-| `Ctrl+K` / `Ctrl+Shift+P` | paleta de comandos |
-| `q` / `Ctrl+Q` | salir |
+| `↑` `↓` / `j` `k` | move |
+| `PgUp` `PgDn` `Home`/`g` `End` | jump |
+| `⏎` `→` `l` / double click | open |
+| `⌫` `←` `h` | go up |
+| `.` | show/hide hidden files |
+| `t` | theme: Auto → Light → Dark |
+| `i` | language: ES → CA → EN |
+| `Alt+↑` | go up |
+| `Ctrl+C` `Ctrl+X` `Ctrl+V` | copy / cut / paste |
+| `Ctrl+Z` | undo (up to 50 steps) |
+| `Ctrl+Shift+Z` / `Ctrl+Y` | redo |
+| `Ctrl+Shift+F` | search in subfolders |
+| `Ctrl+A` · `Shift+↑↓` · Ctrl/Shift+click | select |
+| `F2` | rename (`⏎` confirms, `Esc` cancels) |
+| `Supr` | move to trash |
+| `Shift+Supr` | delete permanently (asks for confirmation) |
+| `Ctrl+Shift+N` | new folder |
+| `F5` / `Ctrl+R` | refresh |
+| `Ctrl+H` / `.` | hidden files |
+| `Ctrl+D` | pin or unpin the current folder |
+| `Ctrl+L` | type a path (`Enter` opens, `Esc` cancels) |
+| `Alt+←` `Alt+→` · mouse side buttons | back / forward |
+| `Ctrl+F` / `/` | search in folder |
+| `Ctrl+Alt+N` | new file |
+| `Ctrl+Shift+D` | duplicate |
+| `Ctrl+Alt+C` | copy path |
+| `Ctrl+I` / `Alt+⏎` | properties |
+| `F4` | open terminal here |
+| `Ctrl+T` · `Ctrl+W` · `Ctrl+Tab` | new tab · close tab · next tab |
+| `Ctrl+N` | new window |
+| `F3` · `Tab` | split view · switch pane |
+| `Shift+F5` · `Shift+F6` | copy · move to the other pane |
+| `Space` | Quick Look |
+| `Ctrl+1` · `Ctrl+2` | list view · icon view |
+| `F2` with several selected | rename several |
+| right click | context menu |
+| `Esc` | close menu / clear selection |
+| `Ctrl+K` / `Ctrl+Shift+P` | command palette |
+| `q` / `Ctrl+Q` | quit |
 
-En macOS usa `⌘` en los atajos con `Ctrl` y para alternar la selección con clic. Los archivos ocultos se alternan con `⇧⌘.`. Para mover a la papelera usa `⌘⌫`, y para el borrado permanente `⇧⌘⌫`.
+On macOS, `⌘` replaces `Ctrl` in shortcuts and when toggling selection with a click. Hidden files are toggled with `⇧⌘.`. To move to the trash use `⌘⌫`, and for permanent deletion `⇧⌘⌫`.
 
 ## Amazon S3
 
-### Conexiones
+### Connections
 
-La sección **Amazon S3** de la barra lateral lista las conexiones guardadas. `+` añade una y el lápiz la edita. Cada conexión elige sus credenciales:
+The **Amazon S3** section of the sidebar lists the saved connections. `+` adds one and the pencil edits it. Each connection chooses its credentials:
 
-- **del sistema**: la cadena estándar de AWS (variables de entorno, `~/.aws/credentials`, SSO…), con un perfil opcional. Es la conexión `AWS` que existe por defecto.
-- **claves propias**: access key, secret key y, si hace falta, session token.
+- **system**: the standard AWS chain (environment variables, `~/.aws/credentials`, SSO…), with an optional profile. This is the `AWS` connection that exists by default.
+- **own keys**: access key, secret key and, if needed, session token.
 
-Y, como opciones de cualquier conexión:
+And, as options for any connection:
 
-- **host (endpoint)**: un servidor compatible con S3 (el emulador oficial de AWS, MinIO, R2…). Vacío = AWS.
-- **región**: si no se indica, la del perfil o `us-east-1`.
-- **rutas path-style** (`host/bucket/clave`): necesarias en casi todos los servidores compatibles y cuando el host es una IP.
-- **certificado CA**: un PEM adicional en el que confiar, para servidores con certificado propio.
+- **host (endpoint)**: an S3-compatible server (the official AWS emulator, MinIO, R2…). Empty = AWS.
+- **region**: if not set, the profile's region or `us-east-1`.
+- **path-style paths** (`host/bucket/key`): needed by almost all compatible servers and when the host is an IP.
+- **CA certificate**: an additional PEM to trust, for servers with their own certificate.
 
-Se guardan en `~/.config/fex/s3` (Linux) o `~/Library/Application Support/fex/s3` (macOS), con permisos `0600` porque pueden llevar claves. También se puede editar a mano:
+They are saved in `~/.config/fex/s3` (Linux) or `~/Library/Application Support/fex/s3` (macOS), with `0600` permissions because they may contain keys. The file can also be edited by hand:
 
 ```text
 [AWS]
 profile = default
 
-[Emulador]
+[Emulator]
 endpoint = https://127.0.0.1:9297
 region = us-east-1
 access_key = AKIA…
 secret_key = …
 path_style = true
-ca_file = ~/ruta/al/ca.pem
+ca_file = ~/path/to/ca.pem
 ```
 
-### Operaciones
+### Operations
 
-Dentro de un bucket funcionan las mismas acciones que en local:
+Inside a bucket the same actions work as locally:
 
-- **copiar, cortar y pegar** entre local y S3 en cualquier sentido, y entre buckets del mismo perfil (copia servidor a servidor, sin pasar por tu máquina). Las carpetas se copian enteras.
-- **renombrar, nueva carpeta y borrar.** S3 no tiene papelera: `Supr` pide confirmación y borra de forma permanente.
-- **descargar** (`Ctrl+D` / `⌘D`) ficheros o carpetas a una carpeta local elegida.
-- **deshacer** copias, movimientos dentro de S3, renombrados y carpetas nuevas. Mover entre local y S3 no se puede deshacer.
-- **cancelar** desde el pie de la ventana, como en local.
+- **copy, cut and paste** between local and S3 in either direction, and between buckets of the same profile (server-to-server copy, without going through your machine). Folders are copied whole.
+- **rename, new folder and delete.** S3 has no trash: `Supr` asks for confirmation and deletes permanently.
+- **download** (`Ctrl+D` / `⌘D`) files or folders to a chosen local folder.
+- **undo** copies, moves within S3, renames and new folders. Moving between local and S3 cannot be undone.
+- **cancel** from the window footer, as locally.
 
-Garantías, iguales que en local:
+Guarantees, the same as locally:
 
-- **Nunca sobrescribe.** Las escrituras usan `If-None-Match: *`: si el destino ya existe, S3 las rechaza y fex elige otro nombre ("x (2).txt").
-- **Nunca borra ni mueve algo que haya cambiado.** Los borrados y las copias de origen usan el ETag leído (`If-Match`). Si otro proceso modificó el objeto entretanto, la operación se detiene y lo avisa.
-- **Sin carpetas a medias.** Si falla a mitad de una carpeta, se borra lo que ya se había copiado de ella. Las descargas se montan en un temporal y se publican enteras.
-- Los ficheros grandes se suben por partes (subida multiparte) y las copias de más de 5 GB también.
+- **It never overwrites.** Writes use `If-None-Match: *`: if the destination already exists, S3 rejects them and fex picks another name ("x (2).txt").
+- **It never deletes or moves something that has changed.** Deletions and source copies use the ETag that was read (`If-Match`). If another process modified the object in the meantime, the operation stops and reports it.
+- **No half-copied folders.** If it fails partway through a folder, whatever had already been copied from it is deleted. Downloads are assembled in a temporary location and published whole.
+- Large files are uploaded in parts (multipart upload), and so are copies larger than 5 GB.
 
-Permisos IAM necesarios: `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` y `s3:AbortMultipartUpload`. Los servicios compatibles con S3 (MinIO, R2…) deben admitir escrituras condicionales (`If-None-Match`); si no, las escrituras fallan en vez de sobrescribir.
+Required IAM permissions: `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload`. S3-compatible services (MinIO, R2…) must support conditional writes (`If-None-Match`); otherwise writes fail instead of overwriting.
 
-## Servidores SFTP y FTP
+## SFTP and FTP servers
 
-La sección **Servidores** de la barra lateral lista tus servidores: los que añadas con `+` y los `Host` de `~/.ssh/config` (sin comodines), que aparecen solos. Dentro funcionan las mismas acciones que en local y S3: copiar, cortar y pegar en cualquier sentido (también entre dos servidores), renombrar, nueva carpeta, borrar (permanente, con confirmación: no hay papelera), descargar, deshacer, progreso y cancelar. Un doble clic en un fichero lo baja a la caché y lo abre con la aplicación del sistema; es una copia, y los cambios no vuelven al servidor.
+The **Servers** section of the sidebar lists your servers: the ones you add with `+` and the `Host` entries from `~/.ssh/config` (without wildcards), which appear on their own. Inside, the same actions work as locally and on S3: copy, cut and paste in either direction (also between two servers), rename, new folder, delete (permanent, with confirmation: there is no trash), download, undo, progress and cancel. Double-clicking a file downloads it to the cache and opens it with the system application; it is a copy, and changes do not go back to the server.
 
-**SFTP** (`russh`, Rust puro):
+**SFTP** (`russh`, pure Rust):
 
-- Acceso, por orden: ssh-agent, la clave de la conexión o las de `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`) y, si hace falta, contraseña. Una clave cifrada pide su frase.
-- La huella del servidor se comprueba contra `~/.ssh/known_hosts`. Si el servidor es nuevo, se muestra su huella SHA256 y solo se apunta si la aceptas. Si la clave cambió, se rechaza la conexión sin preguntar.
+- Authentication, in order: ssh-agent, the connection's key or the ones in `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`) and, if needed, a password. An encrypted key asks for its passphrase.
+- The server fingerprint is checked against `~/.ssh/known_hosts`. If the server is new, its SHA256 fingerprint is shown and it is only recorded if you accept it. If the key has changed, the connection is refused without asking.
 
 **FTP** (`suppaftp`):
 
-- Primero FTPS (TLS explícito), verificando el certificado con los del sistema o con un certificado CA propio (`ca_file`, para NAS con certificado propio).
-- Si el servidor no admite TLS, pregunta antes de conectar sin cifrar, y lo recuerda para esa conexión.
-- Admite acceso anónimo.
+- FTPS (explicit TLS) first, verifying the certificate against the system's certificates or a custom CA certificate (`ca_file`, for NAS devices with their own certificate).
+- If the server does not support TLS, it asks before connecting unencrypted, and remembers the answer for that connection.
+- Supports anonymous access.
 
-**Contraseñas** en el llavero del sistema (Secret Service/GNOME Keyring o KWallet en Linux, Llavero en macOS), nunca en ficheros:
+**Passwords** are kept in the system keychain (Secret Service/GNOME Keyring or KWallet on Linux, Keychain on macOS), never in files:
 
-- Cada una se guarda como `sftp://usuario@host:puerto` o `ftp://…`. Se ven y se borran con Seahorse, KWalletManager o Acceso a Llaveros.
-- **Recordar en el llavero** viene marcado en el diálogo de contraseña y en el formulario. Si lo desmarcas, la contraseña solo vale para esta sesión y se borra la que hubiera guardada.
-- Si cambias el host, el usuario o el puerto de un servidor, la contraseña guardada se mueve a la entrada nueva; la vieja se borra solo cuando la nueva está guardada.
-- Si no hay llavero, se pide cada vez.
+- Each one is saved as `sftp://user@host:port` or `ftp://…`. They can be viewed and deleted with Seahorse, KWalletManager or Keychain Access.
+- **Remember in the system keychain** is checked by default in the password dialog and in the form. If you uncheck it, the password is valid only for this session and any previously saved one is deleted.
+- If you change a server's host, user or port, the saved password is moved to the new entry; the old one is deleted only once the new one has been saved.
+- If there is no keychain, it is asked for every time.
 
-**Garantías:** nunca sobrescribe. SFTP crea los ficheros con `O_EXCL` y su `rename` no pisa. FTP no tiene creación exclusiva: se comprueba que el nombre está libre justo antes, y queda una ventana mínima si otro cliente escribe ese mismo nombre a la vez. Lo subido se escribe con un nombre temporal oculto (`.fex-upload-…`) y se publica al final, y lo descargado se monta en una carpeta temporal. Deshacer solo borra lo creado si sigue igual (tipo, tamaño y fecha).
+**Guarantees:** it never overwrites. SFTP creates files with `O_EXCL` and its `rename` does not overwrite. FTP has no exclusive creation: it checks that the name is free right before, which leaves a minimal window if another client writes that same name at the same time. Uploads are written under a hidden temporary name (`.fex-upload-…`) and published at the end, and downloads are assembled in a temporary folder. Undo only deletes what it created if it is unchanged (type, size and date).
 
-Las conexiones se guardan en `~/.config/fex/servers` (`~/Library/Application Support/fex/servers` en macOS), sin contraseñas:
+Connections are saved in `~/.config/fex/servers` (`~/Library/Application Support/fex/servers` on macOS), without passwords:
 
 ```text
 [nas]
 protocol = sftp
 host = nas.local
 user = ana
-auth = key            # auto (agente y claves de ~/.ssh), key o password
+auth = key            # auto (agent and keys in ~/.ssh), key or password
 key = ~/.ssh/id_nas
 path = /volume1/fotos
 
@@ -192,152 +211,152 @@ path = /volume1/fotos
 protocol = ftp
 host = ftp.example.com
 user = ana
-auth = password       # o anonymous
-plain_ftp = true      # permitir FTP sin cifrar si el servidor no admite FTPS
-ca_file = ~/nas.pem   # FTPS con certificado propio
+auth = password       # or anonymous
+plain_ftp = true      # allow unencrypted FTP if the server does not support FTPS
+ca_file = ~/nas.pem   # FTPS with a custom certificate
 ```
 
-## Atajos personalizados
+## Custom shortcuts
 
-Los atajos se cambian en un fichero de texto: `~/.config/fex/keymap` en Linux (respeta `XDG_CONFIG_HOME`) y `~/Library/Application Support/fex/keymap` en macOS. Lo más cómodo es abrirlo desde la paleta con **Editar atajos de teclado**: la primera vez se crea con todos los comandos comentados. También se puede ver la plantilla con `fex --list-commands`.
+Shortcuts are changed in a text file: `~/.config/fex/keymap` on Linux (respects `XDG_CONFIG_HOME`) and `~/Library/Application Support/fex/keymap` on macOS. The easiest way is to open it from the palette with **Edit keyboard shortcuts**: the first time, it is created with every command commented out. You can also see the template with `fex --list-commands`.
 
 ```text
-# comando = atajo, atajo     (`mod` es Ctrl en Linux y ⌘ en macOS)
+# command = shortcut, shortcut     (`mod` is Ctrl on Linux and ⌘ on macOS)
 file.new_folder = mod-n
 view.hidden     = linux:mod-h, mac:mod-shift-.
-app.quit        =            # sin atajo
+app.quit        =            # no shortcut
 ```
 
-Tus atajos sustituyen los del comando y ganan si chocan con los de otro. Las líneas con errores se ignoran y se avisa en la barra de estado. Tras guardar, usa **Recargar atajos de teclado** en la paleta.
+Your shortcuts replace the command's own and win if they clash with another command's. Lines with errors are ignored and reported in the status bar. After saving, use **Reload keyboard shortcuts** in the palette.
 
-## Extender fex
+## Extending fex
 
-Cada acción es un comando declarado una vez en `src/app/commands.rs`: de ahí salen el atajo, el menú contextual, la barra de herramientas y la paleta. Cada backend declara sus capacidades en `src/backend.rs`, y lo que no soporta desaparece solo de la interfaz. Los detalles están en [ARCHITECTURE.md](ARCHITECTURE.md).
+Each action is a command declared once in `src/app/commands.rs`: the shortcut, context menu, toolbar and palette all come from there. Each backend declares its capabilities in `src/backend.rs`, and whatever it does not support disappears from the interface on its own. The details are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Requisitos
+## Requirements
 
 - Rust 1.98.1.
 - Linux (Debian/Ubuntu):
 
   ```sh
-  sudo apt install libxkbcommon-dev libwayland-dev libvulkan-dev \
+  sudo apt install libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev \
     libfontconfig-dev libzstd-dev pkg-config clang cmake
   ```
 
-- En Linux, un driver Vulkan funcional (`vulkaninfo --summary`).
-- En macOS, Xcode seleccionado y el compilador de Metal disponible mediante `xcrun -f metal`.
+- On Linux, a working Vulkan driver (`vulkaninfo --summary`).
+- On macOS, Xcode selected and the Metal compiler available through `xcrun -f metal`.
 
-## Compilar
+## Building
 
 ```sh
 cargo build --release
 ```
 
-En un Mac con Apple Silicon puedes compilar y arrancar el binario arm64 con:
+On an Apple Silicon Mac you can build and launch the arm64 binary with:
 
 ```sh
 cargo build --release --locked --target aarch64-apple-darwin
 ./target/aarch64-apple-darwin/release/fex ~
 ```
 
-## Instalar la beta
+## Installing the beta
 
-Desde el repositorio, ejecuta `make install` para compilar e instalar Fex en `~/.local/bin/fex`. El instalador detecta Linux o macOS con Apple Silicon y compila en modo release para la CPU de la máquina (`target-cpu=native`, ThinLTO y una unidad de generación de código). En macOS necesitas un toolchain de Rust arm64. El binario puede requerir instrucciones que no estén disponibles en otros procesadores. Puedes cambiar el destino con `make install BINDIR=/ruta/al/bin`.
+From the repository, run `make install` to build and install Fex to `~/.local/bin/fex`. The installer detects Linux or macOS on Apple Silicon and builds in release mode for the machine's CPU (`target-cpu=native`, ThinLTO and a single codegen unit). On macOS you need an arm64 Rust toolchain. The binary may require instructions that are not available on other processors. You can change the destination with `make install BINDIR=/path/to/bin`.
 
-El workflow de cada plataforma genera un paquete descargable como artefacto de la ejecución. También puedes generarlo con:
+Each platform's workflow produces a downloadable package as a run artifact. You can also build it with:
 
 ```sh
 ./scripts/package.sh
 ```
 
-- Linux genera `dist/fex-linux-x86_64.tar.gz` (o la arquitectura de la máquina). Extrae el archivo y ejecuta `./fex/install.sh`. Instala el binario en `~/.local/bin` y el acceso del lanzador en el directorio de aplicaciones del usuario. El instalador necesita Python 3.
-- macOS genera `dist/Fex-macos-arm64.zip`. Extrae `Fex.app` y cópiala a Aplicaciones. El paquete de esta beta se genera sin firma Developer ID ni notarización.
+- Linux produces `dist/fex-linux-x86_64.tar.gz` (or the machine's architecture). Extract the archive and run `./fex/install.sh`. It installs the binary in `~/.local/bin` and the launcher entry in the user's applications directory. The installer needs Python 3.
+- macOS produces `dist/Fex-macos-arm64.zip`. Extract `Fex.app` and copy it to Applications. This beta's package is built without a Developer ID signature or notarization.
 
-## Validación de la beta
+## Beta validation
 
-La suite incluye pruebas de copias concurrentes, destinos ocupados y enlaces rotos, errores en copias recursivas, nombres no UTF-8, atributos extendidos, reintentos y deshacer sobre archivos modificados.
+The suite includes tests for concurrent copies, occupied destinations and broken links, errors in recursive copies, non-UTF-8 names, extended attributes, retries, and undo on modified files.
 
-Para validar el uso diario en una máquina real, comprueba navegación y ordenación durante los refrescos, portapapeles con el explorador del sistema, papelera y deshacer, y copia de una carpeta a un disco externo. Comprueba también un fallo de espacio o desconexión y revisa las rutas que muestra el resumen antes de reintentar.
+To validate daily use on a real machine, check navigation and sorting during refreshes, the clipboard with the system file manager, trash and undo, and copying a folder to an external drive. Also check a disk-full or disconnection failure and review the paths shown in the summary before retrying.
 
-Las comprobaciones de metadatos detectan cambios entre pasos de una operación. La validación pendiente incluye modificaciones externas durante la eliminación recursiva, pérdida de alimentación y sistemas de archivos de red. Un cierre forzado puede dejar un directorio temporal oculto `.fex-copy-*` en el destino. Las copias de enlaces simbólicos conservan el enlace, mientras que sus atributos extendidos siguen pendientes.
+The metadata checks detect changes between the steps of an operation. Pending validation includes external modifications during recursive deletion, power loss and network file systems. A forced shutdown can leave a hidden temporary directory `.fex-copy-*` at the destination. Copies of symbolic links preserve the link, while their extended attributes are still pending.
 
-## Medir en Linux
+## Measuring on Linux
 
 ```sh
-# Tiempos internos (desde main): app lista, ventana creada, primer frame
+# Internal timings (from main): app ready, window created, first frame
 ./target/release/fex ~
 
-# Arranque real en frío, incluyendo exec + carga de .so + teardown
+# Real cold start, including exec + .so loading + teardown
 hyperfine --warmup 3 './target/release/fex --exit-after-first-frame ~'
 
-# Solo I/O, sin GUI (para comparar tamaños de directorio y FS)
+# I/O only, no GUI (to compare directory sizes and file systems)
 ./target/release/fex --bench /usr/lib
 ```
 
-`--exit-after-first-frame` (o `FEX_EXIT_AFTER_FIRST_FRAME=1`) cierra la app tras el primer frame, así que hyperfine mide el arranque completo.
+`--exit-after-first-frame` (or `FEX_EXIT_AFTER_FIRST_FRAME=1`) closes the app after the first frame, so hyperfine measures the full startup.
 
-Lo que debes mirar:
+What to look at:
 
-- **`app lista`** incluye la inicialización de la plataforma (conexión Wayland y fuentes). Si pasa de ~40 ms, sospecha de fontconfig. La primera vez que se construye su caché es lenta.
-- **`ventana creada` → `primer frame`** es sobre todo la creación del device wgpu/Vulkan y la compilación de shaders. Es el sospechoso nº 1 si no bajas de 200 ms.
-- El tiempo del listado aparece en la barra inferior. No debería influir en el primer frame.
+- **`app ready`** includes platform initialization (Wayland connection and fonts). If it goes above ~40 ms, suspect fontconfig. The first time its cache is built it is slow.
+- **`window created` → `first frame`** is mostly wgpu/Vulkan device creation and shader compilation. It is suspect no. 1 if you cannot get below 200 ms.
+- The listing time is shown in the bottom bar. It should not affect the first frame.
 
-Más herramientas:
+More tools:
 
 ```sh
-# Coste de cada frame (dibujar + presentar), por stderr: haz scroll y ciérrala
+# Cost of each frame (draw + present), on stderr: scroll, then close it
 ZED_MEASUREMENTS=1 ./target/release/fex DIR 2> frames.log
 
-# OpenGL en vez de Vulkan (oculta el driver Vulkan)
+# OpenGL instead of Vulkan (hides the Vulkan driver)
 VK_DRIVER_FILES=/nonexistent.json ./target/release/fex DIR
 
-# Sin GPU: OpenGL por software (llvmpipe)
+# No GPU: software OpenGL (llvmpipe)
 VK_DRIVER_FILES=/nonexistent.json LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./target/release/fex DIR
 ```
 
-### Resultados de referencia
+### Reference results
 
-Medido el 2026-11-30 en Linux (Wayland, CachyOS) con una iGPU AMD Renoir (Radeon Vega, RADV, Mesa 26.3) y 16 hilos de CPU, binario release. La carpeta de 100.000 ficheros estaba en tmpfs: en disco y con la caché fría, listar tarda más.
+Measured on 2026-11-30 on Linux (Wayland, CachyOS) with an AMD Renoir iGPU (Radeon Vega, RADV, Mesa 26.3) and 16 CPU threads, release binary. The 100,000-file folder was on tmpfs: on disk and with a cold cache, listing takes longer.
 
-Arranque (`--exit-after-first-frame`, 5–10 ejecuciones):
+Startup (`--exit-after-first-frame`, 5–10 runs):
 
-| Modo | App lista | Primer frame | exec → salida |
+| Mode | App ready | First frame | exec → exit |
 |---|---|---|---|
 | iGPU Vulkan | ~18 ms | ~118 ms | ~150 ms |
-| iGPU Vulkan, sin caché de shaders | ~18 ms | ~160 ms | ~190 ms |
+| iGPU Vulkan, no shader cache | ~18 ms | ~160 ms | ~190 ms |
 | iGPU OpenGL | ~18 ms | ~88 ms | ~132 ms |
-| CPU (llvmpipe) | ~18 ms | ~90 ms | ~167 ms (2,6× más CPU) |
+| CPU (llvmpipe) | ~18 ms | ~90 ms | ~167 ms (2.6× more CPU) |
 
-Con 100.000 ficheros el primer frame no cambia (~122 ms): la ventana pinta antes de que llegue el listado.
+With 100,000 files the first frame does not change (~122 ms): the window paints before the listing arrives.
 
-Listado (`--bench`): 4.171 entradas en 5,5 ms (+5 ms de `stat`); 100.000 en 32–43 ms (+130 ms de `stat`, en segundo plano).
+Listing (`--bench`): 4,171 entries in 5.5 ms (+5 ms of `stat`); 100,000 in 32–43 ms (+130 ms of `stat`, in the background).
 
-Memoria con la ventana abierta, en reposo:
+Memory with the window open, idle:
 
-| Modo | Carpeta | RSS | PSS | Anónima |
+| Mode | Folder | RSS | PSS | Anonymous |
 |---|---|---|---|---|
 | iGPU Vulkan | home (15) | 91 MB | 49 MB | 19 MB |
-| iGPU Vulkan | 100.000 ficheros | 111 MB | 69 MB | 38 MB |
-| iGPU OpenGL | 100.000 ficheros | 125 MB | 73 MB | 46 MB |
-| CPU (llvmpipe) | 100.000 ficheros | 189 MB | 140 MB | 89 MB |
+| iGPU Vulkan | 100,000 files | 111 MB | 69 MB | 38 MB |
+| iGPU OpenGL | 100,000 files | 125 MB | 73 MB | 46 MB |
+| CPU (llvmpipe) | 100,000 files | 189 MB | 140 MB | 89 MB |
 
-Cada entrada cuesta unos 200 B. En reposo la CPU está a cero (sin sondeos ni repintados).
+Each entry costs about 200 B. When idle, CPU usage is zero (no polling or repaints).
 
-Scroll en la carpeta de 100.000 (`ZED_MEASUREMENTS`, rueda, barra, `PgDn`, `Home`/`End`):
+Scrolling in the 100,000-file folder (`ZED_MEASUREMENTS`, wheel, scrollbar, `PgDn`, `Home`/`End`):
 
-| Modo | Frames | Mediana | p95 | p99 | > 16,7 ms |
+| Mode | Frames | Median | p95 | p99 | > 16.7 ms |
 |---|---|---|---|---|---|
-| iGPU Vulkan | 1.099 | 5,3 ms | 6,1 ms | 6,4 ms | 0 |
-| iGPU OpenGL | 1.226 | 6,1 ms | 6,6 ms | 7,0 ms | 0 |
-| CPU (llvmpipe) | 283 | 13,3 ms | 21,8 ms | 25,1 ms | 29 % |
+| iGPU Vulkan | 1,099 | 5.3 ms | 6.1 ms | 6.4 ms | 0 |
+| iGPU OpenGL | 1,226 | 6.1 ms | 6.6 ms | 7.0 ms | 0 |
+| CPU (llvmpipe) | 283 | 13.3 ms | 21.8 ms | 25.1 ms | 29 % |
 
-Vulkan sigue por defecto: OpenGL arranca ~30 ms antes, pero pinta cada frame más despacio y usa más memoria. Sin GPU, fex funciona, pero el scroll no es fluido.
+Vulkan remains the default: OpenGL starts ~30 ms sooner, but paints each frame more slowly and uses more memory. Without a GPU, fex works, but scrolling is not smooth.
 
-## Siguiente paso si no llega a 200 ms
+## Next step if it does not reach 200 ms
 
-1. Comprueba la caché de pipelines de Vulkan del driver (Mesa la guarda en `~/.cache/mesa_shader_cache`). Mide en frío borrándola y en caliente sin borrarla.
-2. Prueba `WGPU_BACKEND=gl` para comparar con el backend Vulkan.
-3. Si sigue lento, usa el modo daemon: un proceso residente que abre ventanas bajo demanda.
+1. Check the driver's Vulkan pipeline cache (Mesa keeps it in `~/.cache/mesa_shader_cache`). Measure cold by deleting it and warm without deleting it.
+2. Try `WGPU_BACKEND=gl` to compare with the Vulkan backend.
+3. If it is still slow, use daemon mode: a resident process that opens windows on demand.
 
 ## Tests
 
@@ -345,28 +364,28 @@ Vulkan sigue por defecto: OpenGL arranca ~30 ms antes, pero pinta cada frame má
 cargo test --release
 ```
 
-Los tests unitarios cubren las operaciones de ficheros, el deshacer, los formatos de portapapeles, la edición de texto UTF-8, i18n, la detección de discos y la persistencia de carpetas fijadas. Las escrituras en S3 se prueban contra un S3 falso en memoria (`src/s3/fake.rs`).
+The unit tests cover file operations, undo, clipboard formats, UTF-8 text editing, i18n, drive detection and pinned-folder persistence. S3 writes are tested against an in-memory fake S3 (`src/s3/fake.rs`).
 
-### SFTP y FTP contra servidores reales
+### SFTP and FTP against real servers
 
-Hay dos tests de integración que no corren por defecto. El de SFTP necesita un `sshd` en `127.0.0.1:2222` que acepte las claves `client_ed25519` y `client_enc` (frase `frase-secreta`) de un directorio, con la subcarpeta `data/` escribible. El de FTP necesita FTPS en `127.0.0.1:2121` con un certificado firmado por `ca.pem`, FTP sin cifrar en `:2122`, el usuario `fex`/`clave-ftp` y anónimo, con raíz en `data/` (por ejemplo, con `pyftpdlib`).
+There are two integration tests that do not run by default. The SFTP one needs an `sshd` on `127.0.0.1:2222` that accepts the keys `client_ed25519` and `client_enc` (passphrase `frase-secreta`) from a directory, with a writable `data/` subfolder. The FTP one needs FTPS on `127.0.0.1:2121` with a certificate signed by `ca.pem`, unencrypted FTP on `:2122`, the user `fex`/`clave-ftp` and anonymous access, rooted at `data/` (for example, with `pyftpdlib`).
 
 ```sh
-FEX_SFTP_TEST=/ruta/sshd FEX_FTP_TEST=/ruta/ftpd cargo test -- --ignored --test-threads=1 sftp_real ftp_real
+FEX_SFTP_TEST=/path/to/sshd FEX_FTP_TEST=/path/to/ftpd cargo test -- --ignored --test-threads=1 sftp_real ftp_real
 ```
 
-### S3 contra el emulador oficial de AWS
+### S3 against the official AWS emulator
 
-Hay un test de integración contra el [emulador oficial de AWS](https://docs.aws.amazon.com/emulator/latest/userguide/getting-started-linux.html) (`aws-emulator`). No corre por defecto. Comprueba de punta a punta:
+There is an integration test against the [official AWS emulator](https://docs.aws.amazon.com/emulator/latest/userguide/getting-started-linux.html) (`aws-emulator`). It does not run by default. It checks end to end:
 
-- TLS con la CA del emulador y path-style;
-- claves propias y credenciales del sistema;
-- subida multiparte de 20 MiB y que nunca se sobrescribe (`If-None-Match`);
-- copiar, mover, renombrar, deshacer y descargar carpetas;
-- borrados condicionales (`If-Match`).
+- TLS with the emulator's CA and path-style;
+- own keys and system credentials;
+- a 20 MiB multipart upload and that nothing is ever overwritten (`If-None-Match`);
+- copying, moving, renaming, undoing and downloading folders;
+- conditional deletes (`If-Match`).
 
 ```sh
-# Instalar (Debian/Ubuntu; hay RPM y arm64 en la guía) y arrancar sin telemetría
+# Install (Debian/Ubuntu; RPM and arm64 are in the guide) and start without telemetry
 curl -fsSLo aws-emulator.deb https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest/aws-emulator_amd64.deb
 sudo apt-get install -y ./aws-emulator.deb
 EMULATOR_TELEMETRY=off aws-emulator &
@@ -374,20 +393,25 @@ EMULATOR_TELEMETRY=off aws-emulator &
 cargo test -- --ignored emulador
 ```
 
-Lee el endpoint, las claves y la CA de `~/.aws/emulator/9297/` (otro directorio con `FEX_S3_EMULATOR_DIR`). Para usar el emulador desde fex, crea una conexión con esos mismos datos: host `https://127.0.0.1:9297`, región `us-east-1`, las claves de `emulator_credentials`, path-style activado y el certificado `ca.pem`.
+It reads the endpoint, keys and CA from `~/.aws/emulator/9297/` (another directory with `FEX_S3_EMULATOR_DIR`). To use the emulator from fex, create a connection with the same data: host `https://127.0.0.1:9297`, region `us-east-1`, the keys from `emulator_credentials`, path-style enabled and the `ca.pem` certificate.
 
-## Límites del POC
+## POC limitations
 
-No incluye todavía:
+Not included yet:
 
-- iconos por MIME (ahora por extensión) y miniaturas
-- rehacer de carpetas y archivos nuevos, de pegar reemplazando y de S3
-- copiar entre conexiones S3 distintas, y entre S3 y un servidor SFTP/FTP
-- editar ficheros remotos en sitio (se abre una copia local) y miniaturas o búsqueda dentro de servidores
-- certificados de servidor SSH (solo claves de host) y `ProxyJump`/`Match` de `~/.ssh/config`
-- búsqueda por contenido
-- pestañas
+- MIME-based icons (currently by extension); thumbnails only for images
+- redo for new folders and files, for paste-with-replace and for S3
+- resuming interrupted transfers
+- an `org.freedesktop.FileManager1` activation file (the service only works while fex is running)
+- copying between different S3 connections, and between S3 and an SFTP/FTP server
+- editing remote files in place (a local copy is opened) and thumbnails or search inside servers
+- SSH server certificates (host keys only) and `ProxyJump`/`Match` from `~/.ssh/config`
+- content search
+- creating 7z or tar archives (only zip)
+- screen-reader testing: lists, tabs, dialogs, buttons and text fields expose roles, names and selection through AccessKit (AT-SPI / macOS AX), but nobody has tried it with Orca or VoiceOver yet
 
-## Licencia
+See [SECURITY.md](SECURITY.md) for the threat model and known gaps.
 
-MIT. Ver [LICENSE](LICENSE).
+## License
+
+MIT. See [LICENSE](LICENSE).

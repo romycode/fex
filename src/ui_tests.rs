@@ -104,8 +104,8 @@ fn navigation_sort_and_location_use_real_ui_entry_points() {
     handle.update(&mut app, |explorer, _, cx| {
         explorer.paste_paths(vec![first.join("small")], destination.clone(), Op::Copy, cx);
         assert_eq!(explorer.jobs.busy.len(), 1);
-        explorer.new_folder(cx);
-        assert_eq!(explorer.jobs.busy.len(), 1);
+        // Varias operaciones pueden ir a la vez: crear una carpeta no espera a la copia.
+        assert!(explorer.can_start_job());
     }).unwrap();
     wait_for_jobs(&mut app, handle);
     handle.update(&mut app, |explorer, _, _| {
@@ -255,17 +255,18 @@ fn commands_drive_keyboard_palette_and_menus() {
     wait_for_jobs(&mut app, handle);
     assert!(!root.join("New Folder").exists());
 
-    // Un trabajo bloquea los comandos que escriben y ofrece cancelar.
+    // Con un trabajo en marcha se puede seguir escribiendo, y se ofrece cancelarlo.
     handle.update(&mut app, |e, _, cx| {
         let sources = vec![root.join("alpha.txt")];
-        e.jobs.progress.cancel();
         e.paste_paths(sources, root.join("docs"), Op::Copy, cx);
         assert!(e.is_busy());
-        assert!(!(crate::app::commands::find("file.paste").when)(e));
+        assert!((crate::app::commands::find("file.paste").when)(e));
+        assert!((crate::app::commands::find("job.cancel").when)(e));
         e.cancel_job(cx);
+        assert!(!(crate::app::commands::find("job.cancel").when)(e), "ya se pidió parar");
     }).unwrap();
     wait_for_jobs(&mut app, handle);
-    handle.update(&mut app, |e, _, _| assert!(!e.jobs.progress.is_cancelled() || !e.is_busy())).unwrap();
+    handle.update(&mut app, |e, _, _| assert!(!e.is_busy())).unwrap();
 }
 
 #[test]
@@ -890,4 +891,249 @@ fn preferences_survive_a_restart() {
         assert_eq!(Some(explorer.lang), saved.lang);
     }).unwrap();
     crate::config::set_test_dir(None);
+}
+
+#[test]
+fn tabs_split_panes_and_concurrent_jobs() {
+    let _config = crate::config::test_lock();
+    let root = tempfile::tempdir().unwrap();
+    let (a, b) = (root.path().join("a"), root.path().join("b"));
+    std::fs::create_dir_all(a.join("sub")).unwrap();
+    std::fs::create_dir(&b).unwrap();
+    std::fs::write(a.join("one.txt"), "1").unwrap();
+    std::fs::write(a.join("two.txt"), "2").unwrap();
+    std::fs::write(b.join("in-b.txt"), "b").unwrap();
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, a.clone());
+    let names = |app: &mut HeadlessAppContext| {
+        handle
+            .update(app, |e, _, _| e.entries.iter().map(|e| e.name.to_string_lossy().into_owned()).collect::<Vec<_>>())
+            .unwrap()
+    };
+
+    // Ctrl+T: pestaña nueva en el mismo sitio; navegar en ella no toca la otra.
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "ctrl-t")).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |e, _, cx| {
+        assert_eq!((e.tab_count(), e.active_tab), (2, 1));
+        e.navigate(b.clone(), None, cx);
+    }).unwrap();
+    app.run_until_parked();
+    assert_eq!(names(&mut app), ["in-b.txt"]);
+    handle.update(&mut app, |e, _, _| assert_eq!(e.tab_labels(), ["a", "b"])).unwrap();
+    screenshot(&mut app, handle, "tabs");
+    // Ctrl+Tab vuelve a la primera con su listado.
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "ctrl-tab")).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |e, _, _| assert_eq!((e.active_tab, e.cwd.clone()), (0, a.clone()))).unwrap();
+    assert!(names(&mut app).contains(&"one.txt".to_owned()));
+    // Cerrar la activa deja la otra.
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "ctrl-w")).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |e, _, _| assert_eq!((e.tab_count(), e.cwd.clone()), (1, b.clone()))).unwrap();
+
+    // F3: dos paneles. Tab pasa el teclado al otro.
+    handle.update(&mut app, |e, _, cx| e.navigate(a.clone(), None, cx)).unwrap();
+    app.run_until_parked();
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "f3")).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |e, _, cx| {
+        assert!(e.other.is_some());
+        e.focus_other_pane(cx);
+        e.navigate(b.clone(), None, cx);
+    }).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |e, _, _| {
+        assert!(!e.active_left, "el teclado está en el panel derecho");
+        assert_eq!(e.other.as_ref().unwrap().source, crate::backend::Location::Local(a.clone()));
+    }).unwrap();
+    screenshot(&mut app, handle, "split");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "tab")).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |e, _, _| assert_eq!(e.cwd, a)).unwrap();
+
+    // Copiar al otro panel (Mayús+F5) y, a la vez, otra operación.
+    handle.update(&mut app, |e, _, cx| {
+        e.selection.cursor = e.entries.iter().position(|x| x.name == "one.txt").unwrap();
+        e.paste_into_other_pane(Op::Copy, cx);
+        assert_eq!(e.jobs.busy.len(), 1);
+        e.selection.cursor = e.entries.iter().position(|x| x.name == "two.txt").unwrap();
+        e.duplicate(cx);
+        assert_eq!(e.jobs.busy.len(), 2, "dos operaciones a la vez");
+    }).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert_eq!(std::fs::read_to_string(b.join("one.txt")).unwrap(), "1");
+    assert!(std::fs::read_dir(&a).unwrap().count() >= 4, "el duplicado también se hizo");
+    // El otro panel se refrescó solo.
+    for _ in 0..100 {
+        app.run_until_parked();
+        let seen = handle
+            .update(&mut app, |e, _, _| e.other.as_ref().unwrap().entries.iter().any(|x| x.name == "one.txt"))
+            .unwrap();
+        if seen {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    handle.update(&mut app, |e, _, _| {
+        assert!(e.other.as_ref().unwrap().entries.iter().any(|x| x.name == "one.txt"), "el panel de destino se refresca");
+    }).unwrap();
+}
+
+#[test]
+fn quick_look_grid_view_thumbnails_and_tar_extraction() {
+    let _config = crate::config::test_lock();
+    let config = tempfile::tempdir().unwrap();
+    crate::config::set_test_dir(Some(config.path().to_path_buf()));
+    let dir = tempfile::tempdir().unwrap();
+    image::RgbImage::from_pixel(300, 200, image::Rgb([20, 120, 220])).save(dir.path().join("foto.png")).unwrap();
+    std::fs::write(dir.path().join("leeme.txt"), "primera línea\nsegunda").unwrap();
+    // Un .tar.gz con una carpeta dentro.
+    {
+        let file = std::fs::File::create(dir.path().join("datos.tar.gz")).unwrap();
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(file, flate2::Compression::fast()));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(3);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, "datos/x.txt", &b"xyz"[..]).unwrap();
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, dir.path().to_path_buf());
+    app.run_until_parked();
+    let select = |app: &mut HeadlessAppContext, name: &'static str| {
+        handle
+            .update(app, |e, _, _| e.selection.select_only(e.entries.iter().position(|x| x.name == name).unwrap()))
+            .unwrap();
+    };
+
+    // Espacio: vista previa de texto; ↓ pasa a la siguiente entrada; Espacio cierra.
+    select(&mut app, "leeme.txt");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "space")).unwrap();
+    for _ in 0..200 {
+        app.run_until_parked();
+        let ready = handle
+            .update(&mut app, |e, _, _| matches!(&e.modal, Modal::Preview(p) if matches!(p.content, crate::app::preview::PreviewContent::Text(_))))
+            .unwrap();
+        if ready {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    handle.update(&mut app, |e, _, _| {
+        let Modal::Preview(preview) = &e.modal else { panic!("vista previa abierta") };
+        assert!(matches!(&preview.content, crate::app::preview::PreviewContent::Text(t) if t.starts_with("primera")));
+    }).unwrap();
+    screenshot(&mut app, handle, "preview-text");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "space")).unwrap();
+    handle.update(&mut app, |e, _, _| assert!(matches!(e.modal, Modal::None))).unwrap();
+
+    // Ctrl+2: vista de iconos; la miniatura se hace en segundo plano.
+    app.update_window(handle.into(), |_, window, cx| {
+        key(window, cx, "ctrl-2");
+        let _ = window.draw(cx);
+    }).unwrap();
+    let picture = dir.path().join("foto.png");
+    for _ in 0..300 {
+        app.run_until_parked();
+        app.update_window(handle.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .unwrap();
+        let ready = handle
+            .update(&mut app, |e, _, _| matches!(e.thumbs.map.get(&picture), Some(crate::app::preview::Thumb::Ready(_))))
+            .unwrap();
+        if ready {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    handle.update(&mut app, |e, _, _| {
+        assert!(e.grid);
+        assert!(matches!(e.thumbs.map.get(&picture), Some(crate::app::preview::Thumb::Ready(_))), "miniatura hecha");
+        assert!(e.grid_cols.get() >= 2);
+    }).unwrap();
+    screenshot(&mut app, handle, "grid");
+    // En la cuadrícula ↓ salta una fila entera.
+    handle.update(&mut app, |e, _, cx| {
+        e.selection.select_only(0);
+        let cols = e.grid_cols.get();
+        e.move_cursor(e.vertical_step(), false, cx);
+        assert_eq!(e.selection.cursor, cols.min(e.entries.len() - 1));
+    }).unwrap();
+
+    // Extraer el .tar.gz desde la app.
+    select(&mut app, "datos.tar.gz");
+    handle.update(&mut app, |e, _, cx| {
+        let extract = crate::app::commands::find("file.extract");
+        assert!((extract.when)(e), "un .tar.gz se puede extraer");
+        crate::app::commands::run(e, extract, cx);
+    }).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert_eq!(std::fs::read_to_string(dir.path().join("datos/x.txt")).unwrap(), "xyz");
+    crate::config::set_test_dir(None);
+}
+
+#[test]
+fn batch_rename_with_undo_and_permission_toggles() {
+    use std::os::unix::fs::PermissionsExt;
+    let _config = crate::config::test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["IMG_1.jpg", "IMG_2.jpg", "otro.txt"] {
+        std::fs::write(dir.path().join(name), name).unwrap();
+    }
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, dir.path().to_path_buf());
+    app.run_until_parked();
+
+    // Dos seleccionados + F2: renombrar en lote.
+    handle.update(&mut app, |e, _, cx| {
+        let a = e.entries.iter().position(|x| x.name == "IMG_1.jpg").unwrap();
+        let b = e.entries.iter().position(|x| x.name == "IMG_2.jpg").unwrap();
+        e.selection.select_only(a);
+        e.selection.toggle(b, &e.entries);
+        cx.notify();
+    }).unwrap();
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "f2")).unwrap();
+    handle.update(&mut app, |e, _, _| {
+        let Modal::BatchRename(batch) = &mut e.modal else { panic!("F2 con varios abre el renombrado en lote") };
+        batch.set_mode(crate::app::batch::Mode::Template);
+    }).unwrap();
+    screenshot(&mut app, handle, "batch-rename");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "enter")).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(dir.path().join("File 1.jpg").exists() || dir.path().join("Archivo 1.jpg").exists());
+    assert!(!dir.path().join("IMG_1.jpg").exists());
+    // Un solo deshacer los devuelve todos.
+    handle.update(&mut app, |e, _, cx| e.undo_last(cx)).unwrap();
+    wait_for_jobs(&mut app, handle);
+    assert!(dir.path().join("IMG_1.jpg").exists() && dir.path().join("IMG_2.jpg").exists());
+
+    // Propiedades: quitar la escritura al grupo y dar ejecución al propietario.
+    let file = dir.path().join("otro.txt");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664)).unwrap();
+    handle.update(&mut app, |e, _, cx| {
+        e.selection.select_only(e.entries.iter().position(|x| x.name == "otro.txt").unwrap());
+        e.show_properties(cx);
+    }).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |e, _, cx| {
+        e.toggle_permission(0o020, cx);
+        e.toggle_permission(0o100, cx);
+    }).unwrap();
+    screenshot(&mut app, handle, "permissions");
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o744);
 }

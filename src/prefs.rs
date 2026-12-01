@@ -32,6 +32,8 @@ pub struct Prefs {
     /// Ancho y alto de la ventana (sin maximizar).
     pub window: Option<(f32, f32)>,
     pub maximized: Option<bool>,
+    /// Vista de iconos en vez de lista.
+    pub grid: Option<bool>,
 }
 
 fn sort_name(column: SortColumn) -> &'static str {
@@ -92,6 +94,7 @@ impl Prefs {
                     })
                 }
                 "maximized" => prefs.maximized = boolean(value),
+                "grid" => prefs.grid = boolean(value),
                 _ => {}
             }
         }
@@ -122,12 +125,19 @@ impl Prefs {
         if let Some(maximized) = self.maximized {
             field("maximized", maximized.to_string());
         }
+        if let Some(grid) = self.grid {
+            field("grid", grid.to_string());
+        }
         out
     }
 }
 
 /// Lee las preferencias. Sin fichero o ilegible: todo por defecto.
 pub fn load() -> Prefs {
+    #[cfg(test)]
+    if !crate::config::has_test_dir() {
+        return Prefs::default();
+    }
     crate::config::file(FILE_NAME)
         .and_then(std::fs::read_to_string)
         .map(|text| Prefs::parse(&text))
@@ -170,6 +180,7 @@ mod tests {
             lang: Some(Lang::Ca),
             window: Some((1200., 800.)),
             maximized: Some(false),
+            grid: Some(true),
         };
         assert_eq!(Prefs::parse(&prefs.serialize()), prefs);
         assert_eq!(Prefs::parse(""), Prefs::default());

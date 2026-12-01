@@ -275,7 +275,7 @@ impl RemoteFs for Sftp {
         let mut out = Vec::new();
         for item in entries {
             let name = item.file_name();
-            if name == "." || name == ".." {
+            if !super::safe_name(&name) {
                 continue;
             }
             let attrs = item.metadata();

@@ -13,15 +13,18 @@
 mod app;
 mod archive;
 mod backend;
+mod batch_rename;
 mod config;
 mod find;
 mod fs;
 mod history;
 mod i18n;
 mod icons;
+mod integration;
 mod input;
 mod keymap;
 mod launch;
+mod network;
 #[cfg(target_os = "macos")]
 mod macos;
 mod ops;
@@ -33,6 +36,7 @@ mod safe_fs;
 mod search;
 mod sidebar;
 mod theme;
+mod thumbnail;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod trash_view;
 mod undo;
@@ -48,10 +52,9 @@ use std::{
     time::Instant,
 };
 
-use gpui::{App, AppContext, Bounds, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size};
+use gpui::App;
 use gpui_platform::application;
 
-use app::Explorer;
 use i18n::Lang;
 use icons::Assets;
 use theme::Mode;
@@ -121,7 +124,15 @@ fn main() {
             _ => dir_arg = Some(a),
         }
     }
-    let dir = start_dir(dir_arg);
+    // Una carpeta, un fichero (se abre su carpeta con él seleccionado) o una URI file://.
+    let target = match dir_arg {
+        Some(arg) => integration::target(&arg),
+        None => integration::Target::Folder(start_dir(None)),
+    };
+    let (dir, select) = match target {
+        integration::Target::Folder(dir) => (dir, None),
+        integration::Target::Item { dir, name } => (dir, Some(name)),
+    };
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
 
     if bench_mode {
@@ -131,64 +142,32 @@ fn main() {
 
     application().with_assets(Assets).run(move |cx: &mut App| {
         eprintln!("[fex] app lista: {:.1} ms", since_start_ms());
-        // Tamaño de la última vez, sin salirse de la pantalla.
-        let saved = prefs::load();
-        let (mut width, mut height) = saved.window.unwrap_or((1000., 640.));
-        if let Some(display) = cx.primary_display() {
-            let screen = display.bounds().size;
-            width = width.min(screen.width.as_f32());
-            height = height.min(screen.height.as_f32());
-        }
-        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-        let window_bounds =
-            if saved.maximized == Some(true) { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) };
-        let options = WindowOptions {
-            window_background: WindowBackgroundAppearance::Transparent,
-            ..Default::default()
-        };
-        #[cfg(target_os = "macos")]
-        let options = {
-            let mut options = options;
-            if let Some(titlebar) = &mut options.titlebar {
-                // Let the frame reach the top edge while keeping the native controls.
-                titlebar.appears_transparent = true;
+        let select_dir = dir.clone();
+        let window = app::tabs::open_window(cx, dir, None, move |explorer, cx| {
+            eprintln!("[fex] ventana creada: {:.1} ms", since_start_ms());
+            if let Some(name) = select {
+                explorer.navigate(select_dir, Some(name), cx);
             }
-            options
-        };
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(window_bounds),
-                app_id: Some("fex".into()),
-                ..options
-            },
-            move |window, cx| {
-                eprintln!("[fex] ventana creada: {:.1} ms", since_start_ms());
-                let view = cx.new(|cx| {
-                    let mut e = Explorer::new(dir, window, cx);
-                    if let Some(m) = forced_mode {
-                        e.mode = m;
-                    }
-                    if let Some(l) = forced_lang {
-                        e.lang = l;
-                    }
-                    e
-                });
-                let closing_view = view.downgrade();
-                window.on_window_should_close(cx, move |_, cx| {
-                    closing_view.upgrade().is_none_or(|view| !view.read(cx).is_busy())
-                });
-                let focus = view.read(cx).focus.clone();
-                window.focus(&focus, cx);
+            if let Some(m) = forced_mode {
+                explorer.mode = m;
+            }
+            if let Some(l) = forced_lang {
+                explorer.lang = l;
+            }
+        })
+        .expect("no se pudo abrir la ventana");
+        window
+            .update(cx, |_, window, _| {
                 window.on_next_frame(move |_window, cx| {
                     eprintln!("[fex] primer frame: {:.1} ms", since_start_ms());
                     if exit_after_first_frame {
                         cx.quit();
                     }
                 });
-                view
-            },
-        )
-        .expect("no se pudo abrir la ventana");
+            })
+            .ok();
+        #[cfg(target_os = "linux")]
+        app::file_manager1::serve(cx);
         cx.activate(true);
     });
 }

@@ -79,6 +79,9 @@ icons! {
     Eject => "eject",
     Redo => "redo",
     Server => "server",
+    Columns => "columns",
+    List => "list",
+    Grid => "grid",
 }
 
 impl Icon {

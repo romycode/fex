@@ -376,9 +376,9 @@ impl Explorer {
         );
     }
 
-    /// Extrae los zip seleccionados aquí, uno tras otro.
+    /// Extrae aquí los archivos seleccionados, uno tras otro.
     pub fn extract_selection(&mut self, cx: &mut Context<Self>) {
-        let archives: Vec<PathBuf> = self.target_paths().into_iter().filter(|path| is_zip(path)).collect();
+        let archives: Vec<PathBuf> = self.target_paths().into_iter().filter(|path| is_archive(path)).collect();
         if archives.is_empty() || !self.source.is_local() {
             return;
         }
@@ -416,9 +416,9 @@ impl Explorer {
     }
 }
 
-/// `.zip` (sin distinguir mayúsculas).
-pub fn is_zip(path: &std::path::Path) -> bool {
-    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+/// Un archivo que se sabe extraer (zip, tar…, 7z, rar, .gz…).
+pub fn is_archive(path: &std::path::Path) -> bool {
+    crate::archive::Format::detect(path).is_some()
 }
 
 /// Deshacer lo creado = mandarlo a la papelera, con el nombre de la acción original.

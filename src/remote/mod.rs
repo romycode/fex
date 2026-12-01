@@ -71,6 +71,13 @@ impl RemotePath {
     }
 }
 
+/// ¿Es un nombre que se puede usar tal cual? Un servidor malicioso podría devolver `..`, `a/b`
+/// o `../../.bashrc` en un listado para escribir fuera de la carpeta al descargar (o borrar
+/// fuera de ella en el servidor). Esos nombres se descartan al listar.
+pub fn safe_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains('/') && !name.contains('\0')
+}
+
 pub fn join(dir: &str, child: &str) -> String {
     if dir.ends_with('/') { format!("{dir}{child}") } else { format!("{dir}/{child}") }
 }
@@ -395,6 +402,16 @@ mod tests {
         let path = RemotePath::new("srv", "/");
         assert_eq!(path.label(), "srv");
         assert_eq!(path.join("x").label(), "x");
+    }
+
+    #[test]
+    fn unsafe_names_from_servers_are_rejected() {
+        for bad in ["", ".", "..", "../x", "a/b", "/etc", "a\0b"] {
+            assert!(!safe_name(bad), "{bad:?}");
+        }
+        for good in ["a", ".oculto", "a b", "niño.txt", "..a"] {
+            assert!(safe_name(good), "{good:?}");
+        }
     }
 
     #[test]

@@ -24,7 +24,7 @@ use crate::{
 };
 
 /// Each backend retains its own location and entry identifiers.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Location {
     Local(PathBuf),
     S3(s3::Location),

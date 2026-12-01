@@ -24,12 +24,6 @@ pub struct Progress {
 }
 
 impl Progress {
-    pub fn reset(&self) {
-        self.bytes.store(0, Ordering::Relaxed);
-        self.total.store(0, Ordering::Relaxed);
-        self.cancelled.store(false, Ordering::Relaxed);
-    }
-
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
@@ -852,8 +846,7 @@ mod tests {
         let error = copy_with_progress(&big, &destination.join("big"), Some(&progress)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
         assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
-        progress.reset();
-        assert!(!progress.is_cancelled());
+        let progress = Progress::default();
         copy_with_progress(&big, &destination.join("big"), Some(&progress)).unwrap();
         assert_eq!(progress.bytes.load(std::sync::atomic::Ordering::Relaxed), 1024 * 1024);
     }

@@ -86,7 +86,7 @@ pub fn remove_tree(fs: &mut dyn RemoteFs, path: &str) -> io::Result<()> {
     match fs.stat(path)? {
         None => Ok(()),
         Some(entry) if entry.is_dir() => {
-            for child in fs.list(path)? {
+            for child in fs.list(path)?.into_iter().filter(|child| super::safe_name(&child.name)) {
                 remove_tree(fs, &join(path, &child.name))?;
             }
             fs.rmdir(path)
@@ -129,7 +129,8 @@ fn download_tree(fs: &mut dyn RemoteFs, remote: &str, entry: &RemoteEntry, local
     match entry.kind {
         RemoteKind::Dir => {
             fs::create_dir(local)?;
-            for child in fs.list(remote)? {
+            // Segunda barrera: un nombre con `/` o `..` escribiría fuera de `local`.
+            for child in fs.list(remote)?.into_iter().filter(|child| super::safe_name(&child.name)) {
                 let name = child.name.clone();
                 download_tree(fs, &join(remote, &name), &child, &local.join(&name), progress)?;
             }
@@ -566,6 +567,20 @@ mod tests {
         fake::write(&b, "/home/Nueva (2)/dentro", b"x");
         assert_eq!(delete(&[RemotePath::new("srv-b", "/home/Nueva (2)")], &Progress::default()).done, 1);
         assert!(!fake::exists(&b, "/home/Nueva (2)/dentro"));
+    }
+
+    #[test]
+    fn hostile_names_never_escape_the_download_folder() {
+        let tree = fake::server("hostile");
+        fake::mkdir(&tree, "/home/d");
+        fake::write(&tree, "/home/d/ok.txt", b"ok");
+        // El servidor falso devuelve el nombre tal cual: "../escape.txt" dentro de /home/d.
+        fake::write(&tree, "/home/d/../escape.txt", b"mal");
+        let local = tempfile::tempdir().unwrap();
+        let report = download(&[RemotePath::new("hostile", "/home/d")], local.path(), Op::Copy, &Progress::default());
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(local.path().join("d/ok.txt").exists());
+        assert!(!local.path().join("escape.txt").exists(), "nada fuera de la carpeta");
     }
 
     #[test]

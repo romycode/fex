@@ -8,10 +8,13 @@
 //! - [`jobs`]: trabajos en segundo plano, avisos y pila de deshacer.
 //! - [`view`]: pintado con GPUI.
 
+pub mod batch;
 pub mod bindings;
 pub mod commands;
 pub mod connection_form;
 mod dnd;
+#[cfg(target_os = "linux")]
+pub mod file_manager1;
 mod ime;
 mod file_ops;
 mod jobs;
@@ -19,6 +22,8 @@ mod navigation;
 mod s3_connections;
 pub mod server_form;
 pub(crate) mod servers;
+pub mod tabs;
+pub mod preview;
 pub mod selection;
 mod tools;
 mod view;
@@ -188,6 +193,10 @@ pub enum Modal {
     HostKey(servers::HostKeyPrompt),
     /// El servidor FTP no admite TLS: ¿seguir sin cifrar? (conexión, qué repetir)
     PlainFtp(String, servers::Retry),
+    /// Vista previa rápida (Espacio).
+    Preview(preview::Preview),
+    /// Renombrar varios a la vez.
+    BatchRename(batch::BatchRename),
     Errors(Vec<String>),
 }
 
@@ -205,6 +214,8 @@ pub struct Places {
     pub disks: Vec<PathBuf>,
     /// Los de `disks` que muestran el botón de expulsar (extraíbles o montados por el escritorio).
     pub ejectable: Vec<PathBuf>,
+    /// Red y dispositivos que monta el sistema (GVFS) o nubes (macOS).
+    pub network: Vec<crate::network::Place>,
     pub pin_busy: bool,
     /// Disco que se está expulsando (un solo a la vez).
     pub ejecting: Option<PathBuf>,
@@ -230,6 +241,20 @@ pub struct Explorer {
 
     /// Atrás / Adelante.
     pub history: crate::history::History<Location>,
+
+    // ------------------------------------------------------------ vistas
+    /// Pestañas, en orden. La activa es `None`: su estado son los campos de arriba.
+    pub tabs: Vec<Option<tabs::View>>,
+    pub active_tab: usize,
+    /// El otro panel, si la vista está dividida en dos.
+    pub other: Option<tabs::View>,
+    /// La vista activa es la de la izquierda (con dos paneles).
+    pub active_left: bool,
+    /// Vista de iconos.
+    pub grid: bool,
+    /// Columnas de la cuadrícula; lo calcula el render según el ancho.
+    pub grid_cols: std::cell::Cell<usize>,
+    pub thumbs: preview::Thumbs,
 
     // ------------------------------------------------------------ interacción
     pub selection: Selection,
@@ -323,19 +348,23 @@ impl Explorer {
             loop {
                 let disks = cx
                     .background_spawn(async {
+                        let network = crate::network::places();
                         sidebar::mounted_disks().map(|disks| {
+                            // Lo de GVFS va en su propia sección, no entre los discos.
+                            let disks: Vec<_> = disks.into_iter().filter(|d| !network.iter().any(|n| n.path.as_ref() == Some(d))).collect();
                             let ejectable = sidebar::ejectable(&disks);
-                            (disks, ejectable)
+                            (disks, ejectable, network)
                         })
                     })
                     .await;
                 if this
                     .update(cx, |this, cx| {
-                        if let Ok((disks, ejectable)) = disks
-                            && (this.places.disks != disks || this.places.ejectable != ejectable)
+                        if let Ok((disks, ejectable, network)) = disks
+                            && (this.places.disks != disks || this.places.ejectable != ejectable || this.places.network != network)
                         {
                             this.places.disks = disks;
                             this.places.ejectable = ejectable;
+                            this.places.network = network;
                             cx.notify();
                         }
                     })
@@ -361,6 +390,13 @@ impl Explorer {
             status_count: None,
             free_space: None,
             history: Default::default(),
+            tabs: vec![None],
+            active_tab: 0,
+            other: None,
+            active_left: true,
+            grid: prefs.grid.unwrap_or(false),
+            grid_cols: std::cell::Cell::new(4),
+            thumbs: preview::Thumbs::default(),
             selection: Selection::default(),
             modal: Modal::None,
             framed: false,
@@ -370,7 +406,7 @@ impl Explorer {
             background_action: false,
             clip: None,
             pending_rename: None,
-            places: Places { fixed: fs::places(), pins: None, disks: Vec::new(), ejectable: Vec::new(), pin_busy: false, ejecting: None },
+            places: Places { fixed: fs::places(), pins: None, disks: Vec::new(), ejectable: Vec::new(), network: Vec::new(), pin_busy: false, ejecting: None },
             s3_connections: Vec::new(),
             servers: Vec::new(),
             keychain_tried: HashSet::new(),
@@ -809,6 +845,38 @@ impl Explorer {
                         InputResult::Cancel => self.modal = Modal::None,
                         InputResult::Continue => {}
                     },
+                }
+                cx.notify();
+                return;
+            }
+            Modal::BatchRename(batch) => {
+                match (command, key) {
+                    (true, "v") => {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                            batch.insert(text.lines().next().unwrap_or(""));
+                        }
+                    }
+                    _ => match batch.key(key, m.shift, ch, command || m.control) {
+                        InputResult::Commit => self.apply_batch_rename(cx),
+                        InputResult::Cancel => self.modal = Modal::None,
+                        InputResult::Continue => {}
+                    },
+                }
+                cx.notify();
+                return;
+            }
+            Modal::Preview(_) => {
+                match key {
+                    "space" | "escape" => self.modal = Modal::None,
+                    "down" => self.preview_step(self.vertical_step(), cx),
+                    "up" => self.preview_step(-self.vertical_step(), cx),
+                    "right" if self.grid => self.preview_step(1, cx),
+                    "left" if self.grid => self.preview_step(-1, cx),
+                    "enter" => {
+                        self.modal = Modal::None;
+                        self.open_cursor(cx);
+                    }
+                    _ => {}
                 }
                 cx.notify();
                 return;

@@ -4,11 +4,11 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, ExternalPaths, FontFeatures, FontWeight, MouseButton, MouseDownEvent, SharedString,
-    Stateful, Window, div, prelude::*, px, uniform_list,
+    AnyElement, ClickEvent, Context, Div, ExternalPaths, FontFeatures, FontWeight, MouseButton, MouseDownEvent, ObjectFit,
+    SharedString, Stateful, StyledImage, Window, div, img, prelude::*, px, uniform_list,
 };
 
-use super::{COL_DATE_W, COL_SIZE_W, Explorer, ROW_H, age, file_tile, human_size, placeholder};
+use super::{COL_DATE_W, COL_SIZE_W, Explorer, FILE_TILE_W, ROW_H, age, file_tile, human_size, placeholder};
 use crate::{
     app::{Modal, dnd::DraggedItems},
     fs::{Entry, Kind},
@@ -44,7 +44,7 @@ impl Explorer {
             && r.original == e.name
         {
             let field = super::text_field::TextField::new(cx.entity(), &r.input, t.text_selection, t.accent);
-            return super::text_field::mouse_handlers(div(), cx)
+            return super::text_field::field_box(self.lang.t().rename, Some(&r.input.text), cx)
                 .flex_1()
                 .min_w_0()
                 .h(px(24.))
@@ -79,6 +79,12 @@ impl Explorer {
         let tabular_numbers = TABULAR_NUMBERS.get_or_init(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
         let list_focused =
             window.is_window_active() && self.focus.is_focused(window) && matches!(self.modal, Modal::None);
+        // Miniaturas de las filas visibles (las que falten se piden en segundo plano).
+        let first = range.start;
+        let thumbs: Vec<_> = range
+            .clone()
+            .map(|ix| self.entries.get(ix).cloned().and_then(|entry| self.entry_thumbnail(&entry, cx)))
+            .collect();
         let cut = self.clip.as_ref().filter(|c| c.op == Op::Move).map(|c| &c.set);
         let dragged_selection = self.dragged_selection(t);
         range
@@ -89,6 +95,12 @@ impl Explorer {
                 let is_cut = cut.is_some_and(|set| self.source.item(e).is_some_and(|item| set.contains(&item)));
                 div()
                     .id(ix)
+                    .role(gpui::Role::ListBoxOption)
+                    .aria_label(self.source.entry_label(e))
+                    .aria_selected(selected)
+                    .aria_position_in_set(ix + 1)
+                    .aria_size_of_set(self.entries.len())
+                    .when(focused, |d| d.aria_active_descendant())
                     .w_full()
                     .h(px(ROW_H))
                     .px_2()
@@ -130,7 +142,16 @@ impl Explorer {
                             this.drop_external(paths, external.clone(), &window.modifiers(), cx)
                         }))
                     })
-                    .child(file_tile(e, &t).when(is_cut, |d| d.opacity(0.45)))
+                    .child(match thumbs.get(ix - first).cloned().flatten() {
+                        Some(thumb) => img(thumb)
+                            .size(px(FILE_TILE_W))
+                            .flex_none()
+                            .rounded_md()
+                            .object_fit(ObjectFit::Cover)
+                            .when(is_cut, |d| d.opacity(0.45))
+                            .into_any_element(),
+                        None => file_tile(e, &t).when(is_cut, |d| d.opacity(0.45)).into_any_element(),
+                    })
                     .child(self.render_name(e, is_cut, &t, cx))
                     .child(
                         div()

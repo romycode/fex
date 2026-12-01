@@ -14,14 +14,25 @@ app/               aplicación (GPUI)
   navigation.rs    listar, refrescar, ordenar, rutas, S3
   file_ops.rs      copiar, pegar, papelera, renombrar, carpetas, nuevo archivo, duplicar
   tools.rs         abrir con, terminal, copiar ruta, propiedades, buscar en la carpeta
-  jobs.rs          trabajos en segundo plano, avisos, deshacer
-  view/            solo render: sidebar, toolbar, list, overlays, status
+  jobs.rs          trabajos en segundo plano (varios a la vez, cada uno con su progreso), avisos, deshacer
+  tabs.rs          pestañas, dos paneles y ventanas nuevas: la vista activa vive en Explorer;
+                   las demás se guardan como tabs::View (take_view / put_view)
+  preview.rs       vista rápida (Espacio), cola de miniaturas y vista de iconos
+  batch.rs         renombrar en lote (estado del diálogo; la lógica está en batch_rename.rs)
+  servers.rs       SFTP/FTP y ubicaciones de red (GVFS / montaje de macOS)
+  file_manager1.rs org.freedesktop.FileManager1 por D-Bus (solo Linux)
+  view/            solo render: sidebar, toolbar, list, grid, panes, overlays, batch, status
 keymap.rs          atajos como datos ("mod-shift-n") y diferencias Linux/macOS
 config.rs          directorio de configuración por plataforma (keymap, pins, conexiones S3)
 backend.rs         Location, Item, Capabilities y operaciones comunes  ← extensión de backends
 fs.rs ops.rs safe_fs.rs undo.rs watch.rs sidebar.rs s3/ (listar y escribir; fake.rs para tests)
 remote/            SFTP y FTP: RemoteFs por protocolo (sftp.rs, ftp.rs), operaciones comunes (ops.rs),
                    conexiones (connection.rs) y un servidor falso en memoria (fake.rs)
+archive/           zip propio + formats.rs (tar, tar.gz/xz/zst/bz2, 7z, gz/xz/zst/bz2 sueltos, rar vía unrar)
+thumbnail.rs       miniaturas con la caché estándar de freedesktop (~/.cache/thumbnails)
+network.rs         URIs de red (smb, sftp vía gio, dav...), montaje y lugares
+integration.rs     argumentos file:// y gestor de archivos por defecto
+batch_rename.rs    reglas de renombrado en lote y detección de choques
 history.rs find.rs properties.rs launch.rs (atrás/adelante, buscar, propiedades, abrir y terminal)
                    dominio puro, sin GPUI, con tests propios
 theme.rs icons.rs i18n.rs input.rs
@@ -34,6 +45,7 @@ Reglas:
 2. **`view/` no decide nada.** Lee el estado y conecta clics a métodos o comandos. Si un `if` en `view/` decide si una acción está permitida, ese `if` debería ser el `when` de un comando.
 3. **El hilo de UI no hace I/O.** Los listados van a `background_spawn`; las operaciones de ficheros, a un hilo propio (`jobs.rs`). La única excepción es un `rename(2)` suelto.
 4. **Un estado modal a la vez.** `Modal` es un `enum`: renombrar, escribir una ruta, la paleta, confirmar un borrado o ver errores son mutuamente excluyentes por tipo.
+5. **Todo lo que se pulsa o se elige tiene rol y nombre.** Botones con `Role::Button` y `aria_label`, filas y celdas con `Role::ListBoxOption` y `aria_selected`, diálogos con `Role::Dialog` (lo pone `dialog()`), campos con `text_field::field_box`. Sin `.id()` no hay nodo de accesibilidad.
 
 ## Añadir un comando
 

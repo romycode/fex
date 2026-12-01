@@ -41,18 +41,31 @@ pub enum Notice {
     Error(String),
 }
 
+/// Un trabajo en marcha. Puede haber varios a la vez, cada uno en su hilo.
+pub struct Running {
+    pub id: u64,
+    pub job: Job,
+    /// Elementos que trata.
+    pub n: usize,
+    /// Bytes y cancelación de este trabajo.
+    pub progress: ops::Progress,
+    /// Para estimar el tiempo restante.
+    pub started: std::time::Instant,
+}
+
 #[derive(Default)]
 pub struct Jobs {
-    /// Trabajos en curso: (id, tipo, nº de elementos).
-    pub busy: Vec<(u64, Job, usize)>,
+    /// Trabajos en curso, por orden de inicio.
+    pub busy: Vec<Running>,
     pub undo: Vec<Undo>,
     /// Lo deshecho, para rehacer. Cualquier acción nueva lo vacía.
     pub redo: Vec<Undo>,
     next_id: u64,
-    /// Bytes procesados y cancelación del trabajo actual.
+    /// Progreso del próximo trabajo: quien lo lanza lo clona para el hilo de trabajo y
+    /// [`Explorer::run_job`] se lo lleva al trabajo en marcha (y deja uno nuevo aquí).
     pub progress: ops::Progress,
-    /// Cuándo empezó el trabajo actual (para estimar el tiempo restante).
-    pub started: Option<std::time::Instant>,
+    /// La lista de trabajos en curso está desplegada en el pie.
+    pub expanded: bool,
     pub retry_paste: Option<ops::Retry>,
     pub notice: Option<Notice>,
     notice_task: Option<Task<()>>,
@@ -104,10 +117,9 @@ impl Explorer {
         if errors.len() > 1 { first + &self.lang.more_errors(errors.len() - 1) } else { first }
     }
 
-    /// Un trabajo a la vez, y ninguno mientras se elige el destino de una descarga.
+    /// Varios trabajos pueden ir a la vez; ninguno mientras se elige el destino de una descarga.
     pub fn can_start_job(&self) -> bool {
-        self.jobs.busy.is_empty()
-            && self.download_prompt.is_none()
+        self.download_prompt.is_none()
             && !matches!(self.modal, Modal::Location(super::LocationInput::DownloadDestination(..)))
     }
 
@@ -127,9 +139,9 @@ impl Explorer {
         let origin = self.source.clone();
         let id = self.jobs.next_id;
         self.jobs.next_id += 1;
-        self.jobs.progress.reset();
-        self.jobs.started = Some(std::time::Instant::now());
-        self.jobs.busy.push((id, job, n));
+        // El progreso que ya clonó quien lanza el trabajo pasa a ser de este trabajo.
+        let progress = std::mem::take(&mut self.jobs.progress);
+        self.jobs.busy.push(Running { id, job, n, progress, started: std::time::Instant::now() });
         self.menu = None;
         cx.notify();
 
@@ -140,7 +152,7 @@ impl Explorer {
                 let active = this
                     .update(cx, |this, cx| {
                         cx.notify();
-                        this.jobs.busy.iter().any(|(job_id, ..)| *job_id == id)
+                        this.jobs.busy.iter().any(|running| running.id == id)
                     })
                     .unwrap_or(false);
                 if !active {
@@ -164,7 +176,7 @@ impl Explorer {
             let _ = tx.send((report, undo));
         });
         if let Err(error) = spawned {
-            self.jobs.busy.retain(|(i, ..)| *i != id);
+            self.jobs.busy.retain(|running| running.id != id);
             self.set_notice(Notice::Error(error.to_string()), cx);
             return;
         }
@@ -185,7 +197,7 @@ impl Explorer {
         undo: Option<Undo>,
         cx: &mut Context<Self>,
     ) {
-        self.jobs.busy.retain(|(i, ..)| *i != id);
+        self.jobs.busy.retain(|running| running.id != id);
         if let Some(u) = undo {
             // Deshacer y rehacer se pasan la inversa entre pilas; si fallan, vuelve a la suya
             // para reintentar.
@@ -249,6 +261,11 @@ impl Explorer {
         if affects_view {
             self.reload(selected, cx);
         }
+        // El otro panel puede mostrar el origen o el destino: se refresca también.
+        self.refresh_other(cx);
+        if self.jobs.busy.len() < 2 {
+            self.jobs.expanded = false;
+        }
     }
 
     pub fn undo_last(&mut self, cx: &mut Context<Self>) {
@@ -299,11 +316,19 @@ impl Explorer {
         );
     }
 
-    /// Pide al trabajo actual que pare. Las copias a medias se descartan (nunca se publican)
-    /// y lo que no se llegó a copiar queda para "Reintentar pendientes".
+    /// Pide a todos los trabajos en curso que paren. Las copias a medias se descartan (nunca se
+    /// publican) y lo que no se llegó a copiar queda para "Reintentar pendientes".
     pub fn cancel_job(&mut self, cx: &mut Context<Self>) {
-        if self.is_busy() {
-            self.jobs.progress.cancel();
+        for running in &self.jobs.busy {
+            running.progress.cancel();
+        }
+        cx.notify();
+    }
+
+    /// Para un trabajo concreto (desde la lista desplegada del pie).
+    pub fn cancel_job_id(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(running) = self.jobs.busy.iter().find(|running| running.id == id) {
+            running.progress.cancel();
             cx.notify();
         }
     }

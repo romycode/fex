@@ -62,6 +62,13 @@ pub fn open_with(path: &Path) -> io::Result<()> {
     }
 }
 
+/// macOS: abre `path` con la aplicación `app` (un `.app`).
+#[cfg(target_os = "macos")]
+pub fn open_with_app(app: &Path, path: &Path) -> io::Result<()> {
+    let status = std::process::Command::new("open").arg("-a").arg(app).arg(path).status()?;
+    if status.success() { Ok(()) } else { Err(io::Error::other(format!("open -a: {status}"))) }
+}
+
 /// Terminal a usar: `$TERMINAL` si existe, si no la primera de [`TERMINALS`] que esté en `PATH`.
 /// `exists` decide si un programa está instalado (inyectable en los tests).
 pub fn pick_terminal(terminal_env: Option<&str>, exists: impl Fn(&str) -> bool) -> Option<Vec<String>> {

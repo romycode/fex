@@ -26,6 +26,13 @@ pub fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// ¿Fijó este test su propio directorio? Si no, las preferencias no se leen: otro test pudo
+/// guardar las suyas en el directorio compartido.
+#[cfg(test)]
+pub fn has_test_dir() -> bool {
+    TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
 #[cfg(test)]
 pub fn dir() -> io::Result<PathBuf> {
     let dir = TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone();
