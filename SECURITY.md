@@ -22,7 +22,7 @@ fex is a test project written entirely by AI assistants. This file records the t
 | Credentials over plain FTP | FTPS is used first, with certificate verification. Plain FTP only connects after an explicit confirmation, which is stored for that connection, and only when the server says it has no TLS. A TLS failure such as an invalid certificate never falls back to plain FTP. |
 | Key passphrase sent to a server | With a chosen key (`auth = key`), its passphrase stays local. If the server rejects the key, fex does not retry with the passphrase as a password. |
 | FTP passive mode used to reach other hosts | Data connections go to the control connection's address, not to the address the server announces (NAT workaround). |
-| Stored passwords | Kept in the system keychain (Secret Service or macOS Keychain), never in fex's files. In memory they are plain strings until the app exits; they are not zeroed. |
+| Stored passwords and keys | SFTP/FTP passwords and S3 secret keys and session tokens are kept in the system keychain (Secret Service or macOS Keychain), not in fex's files. S3 secrets in files from earlier versions are moved to the keychain on load, and removed from the file only once the keychain write succeeded. Entries of deleted or renamed connections are removed. In memory they are plain strings until the app exits; they are not zeroed. |
 | Opening remote files | They are downloaded to the cache with mode `0644`, without the execute bit, and opened with the default application. On macOS, everything downloaded from SFTP, FTP or S3 gets the `com.apple.quarantine` attribute, as a browser download does, so Gatekeeper checks it. Files extracted from a quarantined archive inherit the attribute. |
 | Decompression bombs in thumbnails and Quick Look | Files over 64 MiB are skipped. Images are decoded with limits: 12 000 px per side and 192 MiB of memory. Quick Look reads the dimensions from the header before showing an image, and SVGs over 4 MiB are not rendered. |
 | Decompression bombs in archives | Every byte written is counted, not the sizes the headers declare, which can lie. Extraction stops and leaves nothing behind once it would use the destination's free space minus a reserve: 10 % of what is free, between 64 MiB and 1 GiB. At most 1 000 000 entries are extracted, so millions of empty files cannot exhaust inodes. RAR is checked beforehand against the sizes it declares (`unrar lt`), because `unrar` writes the files itself. |
@@ -49,6 +49,7 @@ Scope: the whole repository at `07de113`, the dependency tree (`cargo audit`) an
 | 8 | Low | A `FileManager1` caller could open an unbounded number of windows. | Limited to 8 per request |
 | 9 | Low | A zip symlink entry's target was read into memory with no size limit. | Limited to 4 KiB |
 | 12 | Medium | Archive extraction had no size limit: a small archive could fill the disk until cancelled. | Fixed: limited to free space minus a reserve, and to 1 000 000 entries |
+| 13 | Low | S3 secret keys were stored in the connections file (mode `0600`), not in the keychain. | Fixed: keychain, with automatic migration |
 | 10 | Info | `quick-xml` advisories (RUSTSEC-2026-0194/0195). It is only used at build time, on trusted XML. | Accepted, see `.cargo/audit.toml` |
 | 11 | Info | Unmaintained crates (`chrono`, `paste`, `rustybuzz`, `ttf-parser`, `zvariant`, …) come from GPUI, zbus and the AWS SDK. | Accepted, follows upstream |
 
@@ -70,7 +71,7 @@ Reviewed with no findings:
 - RAR size checks trust the archive's declared sizes, because `unrar` does the writing.
 - Symlinks inside archives and downloaded server trees are recreated as they are, including absolute targets or targets that point outside the folder, as `tar` and `unzip` do. fex never writes through them, and copies and uploads keep them as links, but other programs that follow them may.
 - RAR extraction relies on the installed `unrar`. Its path and symlink handling is unrar's: use a current version.
-- S3 access keys entered in fex are stored in fex's config file `s3` with mode `0600`, like `~/.aws/credentials`, not in the keychain.
+- If no system keychain is available, S3 secret keys stay in fex's config file `s3` (mode `0600`), like `~/.aws/credentials`, and fex shows a warning.
 - Passwords are not zeroed in memory.
 - Thumbnails of files on encrypted volumes or network shares are written to `~/.cache/thumbnails`, as other file managers do.
 - `.desktop` files and scripts are opened with the system's default application. Downloaded copies have no execute bit, but local ones behave as in any file manager.

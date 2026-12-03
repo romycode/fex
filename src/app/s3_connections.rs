@@ -5,12 +5,15 @@ use gpui::{AppContext, Context};
 use super::{Explorer, Modal, connection_form::ConnectionForm, jobs::Notice};
 use crate::{
     backend::Location,
-    s3::{self, connection},
+    s3::{
+        self,
+        connection::{self, Credentials},
+    },
 };
 
 impl Explorer {
     /// Lee el fichero de conexiones en background. Sin fichero: la conexión del sistema.
-    pub(super) fn load_s3_connections(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_s3_connections(&mut self, cx: &mut Context<Self>) {
         let task = cx.background_spawn(async { connection::load() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -18,6 +21,7 @@ impl Explorer {
                 match result {
                     Ok((connections, errors)) => {
                         this.set_connections(connections);
+                        this.unlock_s3_secrets(cx);
                         if let Some(first) = errors.first() {
                             let message = format!("{} {first}", this.lang.t().s3_connections_error);
                             this.set_notice(Notice::Error(message), cx);
@@ -27,6 +31,59 @@ impl Explorer {
                         let message = format!("{} {error}", this.lang.t().s3_connections_error);
                         this.set_notice(Notice::Error(message), cx);
                     }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Rellena desde el llavero las claves secretas que no están en el fichero, y mete en el
+    /// llavero las que sí lo están (ficheros de versiones anteriores), quitándolas del fichero.
+    fn unlock_s3_secrets(&mut self, cx: &mut Context<Self>) {
+        let pending: Vec<String> = self
+            .s3_connections
+            .iter()
+            .filter(|c| matches!(&c.credentials, Credentials::Keys { secret_key, .. } if secret_key.is_empty()))
+            .map(|c| c.name.clone())
+            .collect();
+        let migrate = self
+            .s3_connections
+            .iter()
+            .any(|c| matches!(&c.credentials, Credentials::Keys { secret_key, .. } if !secret_key.is_empty()));
+        if pending.is_empty() && !migrate {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let mut found = Vec::new();
+            let mut missing = Vec::new();
+            for name in pending {
+                match cx.update(|cx| cx.read_credentials(&connection::keychain_url(&name))).await {
+                    Ok(Some((_, bytes))) => match connection::parse_keychain_secret(&bytes) {
+                        Some(secret) => found.push((name, secret)),
+                        None => missing.push(name),
+                    },
+                    Ok(None) | Err(_) => missing.push(name),
+                }
+            }
+            this.update(cx, |this, cx| {
+                let mut connections = this.s3_connections.clone();
+                for (name, (secret, token)) in found {
+                    if let Some(Credentials::Keys { secret_key, session_token, .. }) =
+                        connections.iter_mut().find(|c| c.name == name).map(|c| &mut c.credentials)
+                    {
+                        *secret_key = secret;
+                        *session_token = token;
+                    }
+                }
+                if migrate {
+                    this.persist_connections(connections, cx);
+                } else {
+                    this.set_connections(connections);
+                }
+                if let Some(first) = missing.first() {
+                    this.set_notice(Notice::Error(format!("{} {first}", this.lang.t().s3_secret_missing)), cx);
                 }
                 cx.notify();
             })
@@ -121,18 +178,39 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Aplica en memoria al momento y guarda en disco en background.
+    /// Aplica en memoria al momento; en background guarda los secretos en el llavero, borra las
+    /// entradas que sobran y escribe el fichero (sin secretos, salvo los que el llavero no aceptó).
     fn persist_connections(&mut self, connections: Vec<connection::Connection>, cx: &mut Context<Self>) {
+        let old = std::mem::take(&mut self.s3_connections);
         self.set_connections(connections.clone());
-        let task = cx.background_spawn(async move { connection::save(&connections) });
         cx.spawn(async move |this, cx| {
-            if let Err(error) = task.await {
-                this.update(cx, |this, cx| {
+            let mut inline = Vec::new();
+            for c in &connections {
+                // Secreto vacío: no se pudo leer del llavero; lo que haya allí se deja como está.
+                let Credentials::Keys { access_key, secret_key, session_token } = &c.credentials else { continue };
+                if secret_key.is_empty() {
+                    continue;
+                }
+                let url = connection::keychain_url(&c.name);
+                let secret = connection::keychain_secret(secret_key, session_token.as_deref());
+                if cx.update(|cx| cx.write_credentials(&url, access_key, secret.as_bytes())).await.is_err() {
+                    inline.push(c.name.clone());
+                }
+            }
+            for url in connection::stale_keychain_urls(&old, &connections) {
+                let _ = cx.update(|cx| cx.delete_credentials(&url)).await;
+            }
+            let fallback = !inline.is_empty();
+            let saved = cx.background_spawn(async move { connection::save(&connections, &inline) }).await;
+            this.update(cx, |this, cx| {
+                if let Err(error) = saved {
                     let message = format!("{} {error}", this.lang.t().s3_connections_error);
                     this.set_notice(Notice::Error(message), cx);
-                })
-                .ok();
-            }
+                } else if fallback {
+                    this.set_notice(Notice::Error(this.lang.t().s3_secret_in_file.to_owned()), cx);
+                }
+            })
+            .ok();
         })
         .detach();
     }
