@@ -138,7 +138,7 @@ Y, como opciones de cualquier conexión:
 - **rutas path-style** (`host/bucket/clave`): necesarias en casi todos los servidores compatibles y cuando el host es una IP.
 - **certificado CA**: un PEM adicional en el que confiar, para servidores con certificado propio.
 
-Se guardan en `~/.config/fex/s3` (Linux) o `~/Library/Application Support/fex/s3` (macOS), con permisos `0600` porque pueden llevar claves. También se puede editar a mano:
+Se guardan en `~/.config/fex/s3` (Linux) o `~/Library/Application Support/fex/s3` (macOS), con permisos `0600`. La **clave secreta** y el token de sesión van al llavero del sistema (entrada `fex-s3://<nombre>`); en el fichero solo queda el ID de la clave de acceso. Los ficheros de versiones anteriores que aún tienen `secret_key` se pasan al llavero la primera vez que fex los carga. Si no hay llavero, el secreto se queda en el fichero, como antes, y fex lo avisa. También se puede editar a mano; una línea `secret_key` escrita a mano se pasa al llavero igual:
 
 ```text
 [AWS]
@@ -148,7 +148,6 @@ profile = default
 endpoint = https://127.0.0.1:9297
 region = us-east-1
 access_key = AKIA…
-secret_key = …
 path_style = true
 ca_file = ~/ruta/al/ca.pem
 ```

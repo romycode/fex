@@ -1,7 +1,9 @@
 //! Conexiones S3 guardadas: con qué credenciales y contra qué servidor.
 //!
-//! Se guardan en el fichero `s3` del directorio de configuración (permisos 0600, porque
-//! puede llevar claves). Formato:
+//! Se guardan en el fichero `s3` del directorio de configuración (permisos 0600). La clave
+//! secreta y el token de sesión van al llavero del sistema (entrada `fex-s3://<nombre>`); en el
+//! fichero solo queda `access_key`, que identifica la clave pero no da acceso. Si el llavero no
+//! está disponible, el secreto se queda en el fichero, como en versiones anteriores. Formato:
 //!
 //! ```text
 //! [AWS]
@@ -12,12 +14,12 @@
 //! endpoint = https://127.0.0.1:9297
 //! region = us-east-1
 //! access_key = AKIA...
-//! secret_key = ...
 //! path_style = true
 //! ca_file = ~/.aws/emulator/9297/ca.pem
 //! ```
 //!
-//! Con `access_key` se usan esas claves; si no, las del sistema (con `profile` opcional).
+//! Con `access_key` se usan esas claves (el secreto, del llavero; o `secret_key` en el fichero si
+//! no hay llavero); si no, las del sistema (con `profile` opcional).
 
 use std::{
     io,
@@ -32,7 +34,8 @@ pub const DEFAULT_NAME: &str = "AWS";
 pub enum Credentials {
     /// Cadena estándar de AWS: variables de entorno, `~/.aws/credentials`, SSO, IMDS…
     System { profile: Option<String> },
-    /// Claves escritas por el usuario.
+    /// Claves escritas por el usuario. `secret_key` vacío: aún no se ha leído del llavero (o
+    /// no estaba).
     Keys { access_key: String, secret_key: String, session_token: Option<String> },
 }
 
@@ -77,6 +80,47 @@ impl Connection {
             None => who,
         }
     }
+}
+
+/// Usuario de las entradas S3 del llavero. Siempre el mismo: el llavero (Secret Service) solo
+/// sustituye una entrada si coinciden la URL *y* el usuario; con la access key como usuario,
+/// cambiarla dejaría dos entradas para la misma conexión, y leer o borrar tocaría una al azar.
+/// La access key ya está en el fichero.
+pub const KEYCHAIN_USER: &str = "fex";
+
+/// Entrada del llavero con el secreto de la conexión `name`.
+pub fn keychain_url(name: &str) -> String {
+    format!("fex-s3://{name}")
+}
+
+/// Lo que se guarda en el llavero: la clave secreta y, si hay, el token de sesión (en otra línea;
+/// ninguno de los dos lleva saltos de línea).
+pub fn keychain_secret(secret_key: &str, session_token: Option<&str>) -> String {
+    match session_token {
+        Some(token) => format!("{secret_key}\n{token}"),
+        None => secret_key.to_owned(),
+    }
+}
+
+pub fn parse_keychain_secret(bytes: &[u8]) -> Option<(String, Option<String>)> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let (secret, token) = match text.split_once('\n') {
+        Some((secret, token)) => (secret, Some(token.to_owned()).filter(|t| !t.is_empty())),
+        None => (text, None),
+    };
+    (!secret.is_empty()).then(|| (secret.to_owned(), token))
+}
+
+/// Entradas del llavero que sobran al pasar de `old` a `new`: conexiones con claves que se
+/// borraron, se renombraron o pasaron a las credenciales del sistema.
+pub fn stale_keychain_urls(old: &[Connection], new: &[Connection]) -> Vec<String> {
+    let has_keys = |list: &[Connection], name: &str| {
+        list.iter().any(|c| c.name == name && matches!(c.credentials, Credentials::Keys { .. }))
+    };
+    old.iter()
+        .filter(|c| matches!(c.credentials, Credentials::Keys { .. }) && !has_keys(new, &c.name))
+        .map(|c| keychain_url(&c.name))
+        .collect()
 }
 
 /// `~/x` → `$HOME/x`.
@@ -140,6 +184,8 @@ pub fn parse(text: &str) -> (Vec<Connection>, Vec<String>) {
             (Some(access_key), Some(secret_key)) => {
                 Credentials::Keys { access_key, secret_key, session_token: get("session_token") }
             }
+            // El secreto está en el llavero: se lee después, desde la app.
+            (Some(access_key), None) => Credentials::Keys { access_key, secret_key: String::new(), session_token: None },
             (None, None) => Credentials::System { profile: get("profile") },
             _ => {
                 errors.push(format!("{}: «{}» necesita access_key y secret_key", section.line, section.name));
@@ -177,7 +223,9 @@ pub fn parse(text: &str) -> (Vec<Connection>, Vec<String>) {
 const KEYS: &[&str] =
     &["profile", "access_key", "secret_key", "session_token", "endpoint", "region", "path_style", "ca_file"];
 
-pub fn serialize(connections: &[Connection]) -> String {
+/// El fichero de conexiones. Los secretos solo se escriben para las conexiones de `inline`
+/// (las que no se pudieron guardar en el llavero).
+pub fn serialize(connections: &[Connection], inline: &[String]) -> String {
     let mut out = String::from("# Conexiones S3 de fex. Ver el README para el formato.\n");
     for c in connections {
         out.push_str(&format!("\n[{}]\n", c.name));
@@ -190,9 +238,11 @@ pub fn serialize(connections: &[Connection]) -> String {
             }
             Credentials::Keys { access_key, secret_key, session_token } => {
                 field("access_key", access_key);
-                field("secret_key", secret_key);
-                if let Some(token) = session_token {
-                    field("session_token", token);
+                if inline.contains(&c.name) && !secret_key.is_empty() {
+                    field("secret_key", secret_key);
+                    if let Some(token) = session_token {
+                        field("session_token", token);
+                    }
                 }
             }
         }
@@ -226,9 +276,9 @@ pub fn load() -> io::Result<(Vec<Connection>, Vec<String>)> {
     }
 }
 
-/// Guarda de forma atómica y con permisos 0600 (lleva secretos).
-pub fn save(connections: &[Connection]) -> io::Result<()> {
-    write_private(&crate::config::file(FILE_NAME)?, &serialize(connections))
+/// Guarda de forma atómica y con permisos 0600 (puede llevar secretos, ver [`serialize`]).
+pub fn save(connections: &[Connection], inline: &[String]) -> io::Result<()> {
+    write_private(&crate::config::file(FILE_NAME)?, &serialize(connections, inline))
 }
 
 fn write_private(path: &Path, text: &str) -> io::Result<()> {
@@ -281,7 +331,7 @@ mod tests {
     fn reports_bad_sections_and_keeps_the_good_ones() {
         let (connections, errors) = parse(
             "huérfana = 1\n\
-             [Sin secreto]\naccess_key = A\n\
+             [Sin clave]\nsecret_key = S\n\
              [Mal host]\nendpoint = 127.0.0.1\n\
              [Rara]\nfoo = bar\n\
              [Bien]\n\
@@ -308,9 +358,45 @@ mod tests {
                 ca_file: Some("/etc/ca.pem".into()),
             },
         ];
-        let (parsed, errors) = parse(&serialize(&connections));
+        // Sin llavero (el secreto queda en el fichero): ida y vuelta exacta.
+        let (parsed, errors) = parse(&serialize(&connections, &["MinIO local".into()]));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(parsed, connections);
+    }
+
+    #[test]
+    fn secrets_go_to_the_keychain_not_the_file() {
+        let keys = Connection {
+            name: "MinIO".into(),
+            credentials: Credentials::Keys { access_key: "AKIA".into(), secret_key: "s3cr#t".into(), session_token: Some("tok".into()) },
+            ..Connection::system("x")
+        };
+        let text = serialize(std::slice::from_ref(&keys), &[]);
+        assert!(text.contains("access_key = AKIA"), "{text}");
+        assert!(!text.contains("s3cr#t") && !text.contains("tok") && !text.contains("secret_key"), "{text}");
+        // Al leerlo, la conexión tiene claves pero el secreto está por leer del llavero.
+        let (parsed, errors) = parse(&text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(parsed[0].credentials, Credentials::Keys { access_key: "AKIA".into(), secret_key: String::new(), session_token: None });
+
+        // Lo que va al llavero, ida y vuelta.
+        let stored = keychain_secret("s3cr#t", Some("tok"));
+        assert_eq!(parse_keychain_secret(stored.as_bytes()), Some(("s3cr#t".into(), Some("tok".into()))));
+        assert_eq!(parse_keychain_secret(b"solo"), Some(("solo".into(), None)));
+        assert_eq!(parse_keychain_secret(b""), None);
+        assert_eq!(keychain_url("MinIO"), "fex-s3://MinIO");
+    }
+
+    #[test]
+    fn stale_keychain_entries_are_found() {
+        let keys = |name: &str| Connection {
+            name: name.into(),
+            credentials: Credentials::Keys { access_key: "A".into(), secret_key: "S".into(), session_token: None },
+            ..Connection::system(name)
+        };
+        let old = vec![keys("Borrada"), keys("Vieja"), keys("Igual"), keys("A sistema"), Connection::system("AWS")];
+        let new = vec![keys("Nueva"), keys("Igual"), Connection::system("A sistema"), Connection::system("AWS")];
+        assert_eq!(stale_keychain_urls(&old, &new), ["fex-s3://Borrada", "fex-s3://Vieja", "fex-s3://A sistema"]);
     }
 
     #[test]

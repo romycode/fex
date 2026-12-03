@@ -138,7 +138,7 @@ And, as options for any connection:
 - **path-style paths** (`host/bucket/key`): needed by almost all compatible servers and when the host is an IP.
 - **CA certificate**: an additional PEM to trust, for servers with their own certificate.
 
-They are saved in `~/.config/fex/s3` (Linux) or `~/Library/Application Support/fex/s3` (macOS), with `0600` permissions because they may contain keys. The file can also be edited by hand:
+They are saved in `~/.config/fex/s3` (Linux) or `~/Library/Application Support/fex/s3` (macOS), with `0600` permissions. The **secret key** and the session token go to the system keychain (entry `fex-s3://<name>`); the file only keeps the access key ID. Files from earlier versions that still contain `secret_key` are moved to the keychain the first time fex loads them. If there is no keychain, the secret stays in the file, as before, and fex says so. The file can also be edited by hand; a `secret_key` line written by hand is moved to the keychain the same way:
 
 ```text
 [AWS]
@@ -148,7 +148,6 @@ profile = default
 endpoint = https://127.0.0.1:9297
 region = us-east-1
 access_key = AKIA…
-secret_key = …
 path_style = true
 ca_file = ~/path/to/ca.pem
 ```

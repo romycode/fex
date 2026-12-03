@@ -420,12 +420,11 @@ impl Explorer {
         let Modal::Properties(props) = &self.modal else { return };
         let [path] = props.paths.as_slice() else { return };
         let Some(Ok(single)) = &props.single else { return };
+        if single.kind == crate::properties::ItemKind::Symlink {
+            return;
+        }
         let mode = (single.mode ^ bit) & 0o7777;
-        let path = path.clone();
-        let result = {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
-        };
+        let result = crate::safe_fs::chmod_nofollow(path, mode);
         match result {
             Ok(()) => {
                 if let Modal::Properties(props) = &mut self.modal

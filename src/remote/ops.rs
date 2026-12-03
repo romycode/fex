@@ -145,6 +145,7 @@ fn download_tree(fs: &mut dyn RemoteFs, remote: &str, entry: &RemoteEntry, local
             let mut file = File::options().write(true).create_new(true).mode(0o644).open(local)?;
             fs.read(remote, &mut file, Some(progress))?;
             file.sync_all()?;
+            crate::ops::mark_downloaded(local);
             if let Some(time) = entry.modified {
                 let _ = file.set_modified(time);
             }

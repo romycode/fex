@@ -20,6 +20,17 @@ pub fn rename_exclusive(source: &Path, destination: &Path) -> io::Result<()> {
     if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
+/// `chmod` que nunca sigue un symlink en el último componente: si `path` se ha cambiado por un
+/// enlace (p. ej. a `~/.ssh/id_ed25519`) entre mostrarlo y aplicar, falla en vez de cambiar
+/// los permisos del destino del enlace.
+pub fn chmod_nofollow(path: &Path, mode: u32) -> io::Result<()> {
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    // `path` vive durante la llamada; con AT_SYMLINK_NOFOLLOW Linux devuelve EOPNOTSUPP para un
+    // symlink y macOS cambia el modo del propio enlace (no el de su destino).
+    let result = unsafe { libc::fchmodat(libc::AT_FDCWD, path.as_ptr(), mode as libc::mode_t, libc::AT_SYMLINK_NOFOLLOW) };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Fingerprint {
     relative: PathBuf,
@@ -136,5 +147,20 @@ mod tests {
         snapshot.verify().unwrap();
         fs::write(&file, "modified file").unwrap();
         assert!(snapshot.verify().is_err());
+    }
+
+    #[test]
+    fn chmod_never_follows_a_symlink() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("id_ed25519");
+        fs::write(&secret, "clave").unwrap();
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.path().join("notas");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        let _ = chmod_nofollow(&link, 0o775);
+        assert_eq!(fs::metadata(&secret).unwrap().permissions().mode() & 0o7777, 0o600, "el destino no cambia");
+        chmod_nofollow(&secret, 0o640).unwrap();
+        assert_eq!(fs::metadata(&secret).unwrap().permissions().mode() & 0o7777, 0o640);
     }
 }

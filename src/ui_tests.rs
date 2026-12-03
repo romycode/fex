@@ -368,8 +368,30 @@ fn user_config_keymap_and_s3_connections_end_to_end() {
     let saved = std::fs::read_to_string(&file).unwrap();
     assert!(saved.contains("[Emulador]") && saved.contains("endpoint = https://127.0.0.1:9297"), "{saved}");
     assert!(saved.contains("access_key = AKIAEMULATOR") && saved.contains("path_style = true"), "{saved}");
+    // La clave secreta va al llavero, nunca al fichero (en memoria sigue para usarla).
+    assert!(!saved.contains("secreto") && !saved.contains("secret_key"), "{saved}");
+    handle.update(&mut app, |e, _, _| {
+        let emulator = e.s3_connections.iter().find(|c| c.name == "Emulador").unwrap();
+        assert!(matches!(&emulator.credentials, crate::s3::connection::Credentials::Keys { secret_key, .. } if secret_key == "secreto"));
+    }).unwrap();
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+
+    // Un fichero de una versión anterior, con la clave en claro: al cargarlo, la clave pasa al
+    // llavero y desaparece del fichero.
+    std::fs::write(&file, "[Antigua]\naccess_key = AKIAOLD\nsecret_key = viejo-secreto\n").unwrap();
+    handle.update(&mut app, |e, _, cx| e.load_s3_connections(cx)).unwrap();
+    app.run_until_parked();
+    let migrated = std::fs::read_to_string(&file).unwrap();
+    assert!(migrated.contains("access_key = AKIAOLD") && !migrated.contains("viejo-secreto"), "{migrated}");
+    handle.update(&mut app, |e, _, _| {
+        let old = e.s3_connections.iter().find(|c| c.name == "Antigua").unwrap();
+        assert!(matches!(&old.credentials, crate::s3::connection::Credentials::Keys { secret_key, .. } if secret_key == "viejo-secreto"));
+    }).unwrap();
+    // Volver al estado de antes para lo que sigue.
+    std::fs::write(&file, saved.as_str()).unwrap();
+    handle.update(&mut app, |e, _, cx| e.load_s3_connections(cx)).unwrap();
+    app.run_until_parked();
 
     // Editar y eliminar: vuelve a local.
     handle.update(&mut app, |e, _, cx| {

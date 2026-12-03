@@ -61,8 +61,13 @@ fn looks_like_text(bytes: &[u8]) -> bool {
 
 /// Lee el principio de un fichero para la vista previa.
 fn load_preview(path: PathBuf) -> PreviewContent {
-    if crate::thumbnail::supported(&path) || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
-        return PreviewContent::Image(path);
+    // Imágenes: solo si sus dimensiones son razonables (una "bomba" se queda en la ficha).
+    if crate::thumbnail::supported(&path) {
+        return if crate::thumbnail::safe_to_decode(&path) { PreviewContent::Image(path) } else { PreviewContent::Info };
+    }
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
+        let small = std::fs::metadata(&path).is_ok_and(|meta| meta.len() <= 4 * 1024 * 1024);
+        return if small { PreviewContent::Image(path) } else { PreviewContent::Info };
     }
     let Ok(file) = std::fs::File::open(&path) else { return PreviewContent::Info };
     let mut bytes = Vec::with_capacity(TEXT_LIMIT);
@@ -199,6 +204,37 @@ mod tests {
         std::fs::write(dir.path().join("b.bin"), [0u8, 1, 2]).unwrap();
         assert!(matches!(load_preview(dir.path().join("a.txt")), PreviewContent::Text(t) if t == "contenido"));
         assert!(matches!(load_preview(dir.path().join("b.bin")), PreviewContent::Info));
+        // Una imagen de verdad se previsualiza; una que no existe o no es imagen, no.
+        image::RgbImage::new(4, 4).save(dir.path().join("c.PNG")).unwrap();
         assert!(matches!(load_preview(dir.path().join("c.PNG")), PreviewContent::Image(_)));
+        assert!(matches!(load_preview(dir.path().join("falta.png")), PreviewContent::Info));
+        // "Bomba": cabecera de 100 000 × 100 000 px en pocos bytes; no se decodifica.
+        std::fs::write(dir.path().join("bomba.png"), png_header(100_000, 100_000)).unwrap();
+        assert!(matches!(load_preview(dir.path().join("bomba.png")), PreviewContent::Info));
+        assert!(crate::thumbnail::get(&dir.path().join("bomba.png")).is_err());
+    }
+
+    /// Solo la firma y la cabecera IHDR de un PNG (con su CRC), sin datos de imagen.
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut ihdr = b"IHDR".to_vec();
+        ihdr.extend(width.to_be_bytes());
+        ihdr.extend(height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]); // 8 bits, RGBA
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        out.extend(13u32.to_be_bytes());
+        out.extend(&ihdr);
+        out.extend(crc32(&ihdr).to_be_bytes());
+        out
+    }
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            }
+        }
+        !crc
     }
 }

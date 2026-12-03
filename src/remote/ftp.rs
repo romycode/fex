@@ -88,15 +88,12 @@ pub fn connect(config: &Connection, secret: Option<&str>) -> io::Result<Box<dyn 
     let mut stream = match open(config)?.into_secure(tls(config)?, &config.host) {
         Ok(secure) => secure,
         // El servidor no admite TLS (o el certificado no es válido).
-        Err(error) => {
-            if !config.plain_ftp {
-                return Err(match error {
-                    FtpError::UnexpectedResponse(_) => Prompt::PlainFtp { connection: config.name.clone() }.into(),
-                    other => io::Error::new(io::ErrorKind::PermissionDenied, format!("FTPS: {}", ftp_error(other))),
-                });
-            }
-            open(config)?
-        }
+        // Solo "el servidor no admite AUTH TLS" permite seguir sin cifrar. Un certificado
+        // inválido (o cualquier otro fallo de TLS) puede ser un intermediario: nunca se baja
+        // a texto plano por eso, aunque la conexión permita FTP sin cifrar.
+        Err(FtpError::UnexpectedResponse(_)) if config.plain_ftp => open(config)?,
+        Err(FtpError::UnexpectedResponse(_)) => return Err(Prompt::PlainFtp { connection: config.name.clone() }.into()),
+        Err(other) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("FTPS: {}", ftp_error(other)))),
     };
     let (user, password) = match &config.auth {
         Auth::Anonymous => ("anonymous".to_owned(), "anonymous@".to_owned()),

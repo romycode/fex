@@ -147,10 +147,8 @@ pub fn extract(archive: &Path, dest: &Path, progress: Option<&Progress>) -> Repo
         Err(error) => return failed(name, error),
     };
     let mut report = Report::default();
-    let unpacked = match format {
-        Format::Zip => unpack(archive, staging.path(), progress, &mut report),
-        other => formats::unpack(other, archive, staging.path(), progress, &mut report),
-    };
+    let mut budget = formats::Budget::for_dest(dest);
+    let unpacked = extract_into(format, archive, staging.path(), progress, &mut budget, &mut report);
     if let Err(error) = unpacked {
         report.errors.push(OpError::Io(name, error));
         return report;
@@ -158,6 +156,7 @@ pub fn extract(archive: &Path, dest: &Path, progress: Option<&Progress>) -> Repo
     if !report.errors.is_empty() {
         return report; // `staging` se borra al salir: nada a medias.
     }
+    ops::inherit_quarantine(archive, staging.path());
     // Una sola raíz: se publica ella; si no, la carpeta entera con el nombre del zip.
     let roots: Vec<_> = fs::read_dir(staging.path()).map(|read| read.flatten().collect()).unwrap_or_default();
     let published = match roots.as_slice() {
@@ -184,7 +183,22 @@ pub fn extract(archive: &Path, dest: &Path, progress: Option<&Progress>) -> Repo
     report
 }
 
-fn unpack(archive: &Path, root: &Path, progress: Option<&Progress>, report: &mut Report) -> io::Result<()> {
+/// Extrae en `root` sin pasar de `budget` (ver [`formats::Budget`]).
+pub fn extract_into(
+    format: Format,
+    archive: &Path,
+    root: &Path,
+    progress: Option<&Progress>,
+    budget: &mut formats::Budget,
+    report: &mut Report,
+) -> io::Result<()> {
+    match format {
+        Format::Zip => unpack(archive, root, progress, budget, report),
+        other => formats::unpack(other, archive, root, progress, budget, report),
+    }
+}
+
+fn unpack(archive: &Path, root: &Path, progress: Option<&Progress>, budget: &mut formats::Budget, report: &mut Report) -> io::Result<()> {
     let mut zip = ZipArchive::new(io::BufReader::new(File::open(archive)?)).map_err(zip_error)?;
     if let Some(progress) = progress {
         let total: u64 = (0..zip.len()).filter_map(|i| zip.by_index_raw(i).ok().map(|file| file.size())).sum();
@@ -195,6 +209,7 @@ fn unpack(archive: &Path, root: &Path, progress: Option<&Progress>, report: &mut
     for i in 0..zip.len() {
         Progress::check(progress)?;
         let mut file = zip.by_index(i).map_err(zip_error)?;
+        budget.entry()?;
         let raw = file.name().map(|name| name.into_owned()).unwrap_or_else(|_| format!("#{i}"));
         let Some(relative) = file.enclosed_name() else {
             report.errors.push(OpError::Io(raw, io::Error::new(io::ErrorKind::InvalidData, "ruta fuera del destino")));
@@ -208,8 +223,9 @@ fn unpack(archive: &Path, root: &Path, progress: Option<&Progress>, report: &mut
         if file.is_dir() {
             fs::create_dir_all(&path)?;
         } else if file.is_symlink() {
+            // El destino de un symlink es corto: un "symlink" de gigas no se lee entero en memoria.
             let mut target = String::new();
-            file.read_to_string(&mut target)?;
+            (&mut file).take(4096).read_to_string(&mut target)?;
             links.push((path, target));
             continue;
         } else {
@@ -218,8 +234,8 @@ fn unpack(archive: &Path, root: &Path, progress: Option<&Progress>, report: &mut
             }
             // Sin setuid/setgid/sticky: un zip no debe poder crear ejecutables privilegiados.
             let mode = file.unix_mode().map_or(0o644, |mode| mode & 0o777);
-            let mut out = File::options().write(true).create_new(true).mode(mode | 0o600).open(&path)?;
-            copy(&mut file, &mut out, progress)?;
+            let out = File::options().write(true).create_new(true).mode(mode | 0o600).open(&path)?;
+            copy(&mut file, &mut budget.writer(out), progress)?;
             fs::set_permissions(&path, fs::Permissions::from_mode(mode))?;
         }
         if let Some(time) = file.last_modified().and_then(from_zip_time) {
