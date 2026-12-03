@@ -1,0 +1,9 @@
+# `cargo audit` (also run in CI, see .github/workflows/beta.yml).
+[advisories]
+ignore = [
+    # quick-xml: quadratic time / unbounded allocation on hostile XML. Only used at build
+    # time (wayland-scanner and zbus-lockstep macros) on trusted protocol XML shipped with
+    # those crates; fex never parses XML at run time. Revisit when GPUI/zbus move to >= 0.41.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]

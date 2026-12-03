@@ -16,20 +16,29 @@ struct Service {
     requests: mpsc::UnboundedSender<Vec<Target>>,
 }
 
+/// Ventanas como mucho por petición: cualquier programa de la sesión (también una app en
+/// Flatpak con permiso para este nombre) puede llamar, y no debe poder inundar el escritorio.
+const MAX_WINDOWS: usize = 8;
+
+fn send(requests: &mpsc::UnboundedSender<Vec<Target>>, mut targets: Vec<Target>) {
+    targets.truncate(MAX_WINDOWS);
+    let _ = requests.unbounded_send(targets);
+}
+
 #[zbus::interface(name = "org.freedesktop.FileManager1")]
 impl Service {
     async fn show_folders(&self, uris: Vec<String>, _startup_id: String) {
         let targets = uris.iter().filter_map(|uri| uri_to_path(uri)).map(Target::Folder).collect();
-        let _ = self.requests.unbounded_send(targets);
+        send(&self.requests, targets);
     }
 
     async fn show_items(&self, uris: Vec<String>, _startup_id: String) {
-        let _ = self.requests.unbounded_send(group_items(&uris));
+        send(&self.requests, group_items(&uris));
     }
 
     /// Las propiedades se ven desde la ventana: basta con mostrar el elemento.
     async fn show_item_properties(&self, uris: Vec<String>, _startup_id: String) {
-        let _ = self.requests.unbounded_send(group_items(&uris));
+        send(&self.requests, group_items(&uris));
     }
 }
 

@@ -158,6 +158,7 @@ pub fn extract(archive: &Path, dest: &Path, progress: Option<&Progress>) -> Repo
     if !report.errors.is_empty() {
         return report; // `staging` se borra al salir: nada a medias.
     }
+    ops::inherit_quarantine(archive, staging.path());
     // Una sola raíz: se publica ella; si no, la carpeta entera con el nombre del zip.
     let roots: Vec<_> = fs::read_dir(staging.path()).map(|read| read.flatten().collect()).unwrap_or_default();
     let published = match roots.as_slice() {
@@ -208,8 +209,9 @@ fn unpack(archive: &Path, root: &Path, progress: Option<&Progress>, report: &mut
         if file.is_dir() {
             fs::create_dir_all(&path)?;
         } else if file.is_symlink() {
+            // El destino de un symlink es corto: un "symlink" de gigas no se lee entero en memoria.
             let mut target = String::new();
-            file.read_to_string(&mut target)?;
+            (&mut file).take(4096).read_to_string(&mut target)?;
             links.push((path, target));
             continue;
         } else {

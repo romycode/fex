@@ -213,6 +213,11 @@ async fn authenticate(handle: &mut client::Handle<Client>, config: &Connection, 
     if encrypted_without_secret && matches!(config.auth, Auth::Key(_)) {
         return Err(password_prompt(false));
     }
+    // Con una clave elegida, el secreto es su frase de paso: nunca se manda al servidor
+    // como contraseña (un servidor que rechaza la clave no debe aprender la frase).
+    if matches!(config.auth, Auth::Key(_)) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "el servidor no acepta la clave"));
+    }
     // Último recurso: contraseña (si el servidor la admite).
     match secret {
         Some(password) if auth_ok(handle.authenticate_password(&user, password).await)? => Ok(()),

@@ -604,7 +604,9 @@ async fn fetch(client: &Client, bucket: &str, object: &Listed, path: &Path, prog
     if written != object.size {
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "descarga incompleta"));
     }
-    file.flush().await
+    file.flush().await?;
+    ops::mark_downloaded(path);
+    Ok(())
 }
 
 /// S3 → S3, mismo perfil. Copia servidor a servidor; mover = copiar y borrar el origen exacto.

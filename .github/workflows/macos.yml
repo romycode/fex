@@ -13,7 +13,7 @@ jobs:
   test:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install Rust
         run: rustup toolchain install 1.98.1 --profile minimal
       - name: Test on arm64
@@ -35,7 +35,9 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        if: ${{ env.MACOS_CERTIFICATE != '' }}
+        # Solo en main: en una PR acaba de ejecutarse su código (tests, build.rs) en esta misma
+        # máquina, y podría dejar algo esperando al certificado.
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.MACOS_CERTIFICATE != '' }}
         run: |
           set -euo pipefail
           keychain="$RUNNER_TEMP/fex.keychain-db"
@@ -44,7 +46,9 @@ jobs:
           security create-keychain -p "$keychain_password" "$keychain"
           security set-keychain-settings -lut 3600 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$RUNNER_TEMP/certificate.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          trap 'rm -f "$RUNNER_TEMP/certificate.p12"; security delete-keychain "$keychain" || true' EXIT
+          security import "$RUNNER_TEMP/certificate.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -t cert -f pkcs12 -k "$keychain"
+          rm -f "$RUNNER_TEMP/certificate.p12"
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
           rm -rf "$RUNNER_TEMP/app" && mkdir "$RUNNER_TEMP/app"
@@ -55,7 +59,7 @@ jobs:
           xcrun notarytool submit dist/Fex-macos-arm64.zip --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
           xcrun stapler staple "$RUNNER_TEMP/app/Fex.app"
           ditto -c -k --keepParent "$RUNNER_TEMP/app/Fex.app" dist/Fex-macos-arm64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Fex-macos-arm64
           path: dist/Fex-macos-arm64.zip

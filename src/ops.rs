@@ -301,6 +301,38 @@ fn move_with_progress(src: &Path, dst: &Path, progress: Option<&Progress>) -> io
     }
 }
 
+/// Atributo de cuarentena de macOS: Gatekeeper revisa lo que lo lleva antes de abrirlo.
+pub const QUARANTINE: &str = "com.apple.quarantine";
+
+/// macOS: marca un fichero bajado de un servidor (SFTP, FTP, S3) como lo hace un navegador, para
+/// que Gatekeeper lo revise al abrirlo. En Linux no hace nada.
+pub fn mark_downloaded(path: &Path) {
+    if cfg!(target_os = "macos") {
+        let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let _ = xattr::set(path, QUARANTINE, format!("0081;{seconds:08x};fex;").as_bytes());
+    }
+}
+
+/// macOS: copia la cuarentena de un archivo comprimido a todo lo extraído (como la Utilidad de
+/// Archivo), para que un ejecutable dentro de un zip descargado no se libre de Gatekeeper.
+pub fn inherit_quarantine(archive: &Path, root: &Path) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let Ok(Some(value)) = xattr::get(archive, QUARANTINE) else { return };
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+        if meta.is_symlink() {
+            continue;
+        }
+        let _ = xattr::set(&path, QUARANTINE, &value);
+        if meta.is_dir() && let Ok(read) = fs::read_dir(&path) {
+            pending.extend(read.flatten().map(|entry| entry.path()));
+        }
+    }
+}
+
 pub fn remove_any(p: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(p)?;
     if meta.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }

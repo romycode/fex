@@ -17,6 +17,9 @@ use md5::{Digest, Md5};
 
 /// Lado de una miniatura "normal".
 pub const SIZE: u32 = 128;
+/// Lado máximo (px) y memoria máxima de una imagen a decodificar para hacer su miniatura.
+const MAX_SIDE: u32 = 12_000;
+const MAX_ALLOC: u64 = 192 * 1024 * 1024;
 /// Más grande que esto no se decodifica para una miniatura (memoria y tiempo).
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -98,6 +101,18 @@ pub fn cached(path: &Path) -> Option<PathBuf> {
 }
 
 /// Devuelve la miniatura de `path`, haciéndola si no está o está vieja.
+/// ¿Se puede decodificar entera sin riesgo? Mira el tamaño del fichero y las dimensiones de la
+/// cabecera (sin decodificar). Lo usa la vista rápida, que pinta la imagen completa.
+pub fn safe_to_decode(path: &Path) -> bool {
+    if fs::metadata(path).map_or(true, |meta| meta.len() > MAX_BYTES) {
+        return false;
+    }
+    let Ok(reader) = image::ImageReader::open(path).and_then(|reader| reader.with_guessed_format()) else { return false };
+    reader.into_dimensions().is_ok_and(|(width, height)| {
+        width <= MAX_SIDE && height <= MAX_SIDE && u64::from(width) * u64::from(height) * 4 <= MAX_ALLOC
+    })
+}
+
 pub fn get(path: &Path) -> io::Result<PathBuf> {
     if let Some(thumb) = cached(path) {
         return Ok(thumb);
@@ -105,7 +120,15 @@ pub fn get(path: &Path) -> io::Result<PathBuf> {
     if fs::metadata(path)?.len() > MAX_BYTES {
         return Err(io::Error::new(io::ErrorKind::FileTooLarge, "demasiado grande para una miniatura"));
     }
-    let image = image::ImageReader::open(path)?.with_guessed_format()?.decode().map_err(io::Error::other)?;
+    // Una imagen pequeña en disco puede declarar dimensiones enormes ("bomba"): con límites,
+    // el decodificador la rechaza antes de reservar memoria. Se decodifican varias a la vez.
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_ALLOC);
+    let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    reader.limits(limits);
+    let image = reader.decode().map_err(io::Error::other)?;
     let thumb = image.thumbnail(SIZE, SIZE).into_rgba8();
     let target = cache_path(path).ok_or_else(|| io::Error::other("sin directorio de caché"))?;
     let dir = target.parent().ok_or_else(|| io::Error::other("ruta de caché"))?;
