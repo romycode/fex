@@ -82,6 +82,12 @@ impl Connection {
     }
 }
 
+/// Usuario de las entradas S3 del llavero. Siempre el mismo: el llavero (Secret Service) solo
+/// sustituye una entrada si coinciden la URL *y* el usuario; con la access key como usuario,
+/// cambiarla dejaría dos entradas para la misma conexión, y leer o borrar tocaría una al azar.
+/// La access key ya está en el fichero.
+pub const KEYCHAIN_USER: &str = "fex";
+
 /// Entrada del llavero con el secreto de la conexión `name`.
 pub fn keychain_url(name: &str) -> String {
     format!("fex-s3://{name}")

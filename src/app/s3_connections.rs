@@ -187,13 +187,13 @@ impl Explorer {
             let mut inline = Vec::new();
             for c in &connections {
                 // Secreto vacío: no se pudo leer del llavero; lo que haya allí se deja como está.
-                let Credentials::Keys { access_key, secret_key, session_token } = &c.credentials else { continue };
+                let Credentials::Keys { secret_key, session_token, .. } = &c.credentials else { continue };
                 if secret_key.is_empty() {
                     continue;
                 }
                 let url = connection::keychain_url(&c.name);
                 let secret = connection::keychain_secret(secret_key, session_token.as_deref());
-                if cx.update(|cx| cx.write_credentials(&url, access_key, secret.as_bytes())).await.is_err() {
+                if cx.update(|cx| cx.write_credentials(&url, connection::KEYCHAIN_USER, secret.as_bytes())).await.is_err() {
                     inline.push(c.name.clone());
                 }
             }
@@ -213,5 +213,46 @@ impl Explorer {
             .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::executor::block_on;
+
+    use crate::s3::connection;
+
+    /// Las mismas llamadas que hace fex (vía la plataforma real de GPUI, no la de pruebas) contra
+    /// el llavero del sistema: guardar, leer, sustituir (también con otra access key) y borrar.
+    /// Necesita un Secret Service (GNOME Keyring o KWallet) desbloqueado en el bus de sesión:
+    /// `cargo test --locked real_keychain -- --ignored`.
+    #[test]
+    #[ignore = "necesita un llavero real (Secret Service): ver README, Tests"]
+    fn real_keychain_round_trip() {
+        let platform = gpui_platform::current_platform(true);
+        let name = format!("fex test {} ñ", std::process::id());
+        let url = connection::keychain_url(&name);
+        let read = || block_on(platform.read_credentials(&url)).expect("leer del llavero");
+        let write = |secret: &str| {
+            block_on(platform.write_credentials(&url, connection::KEYCHAIN_USER, secret.as_bytes())).expect("guardar en el llavero")
+        };
+
+        write(&connection::keychain_secret("s3cr#t/+= ñ€", Some("FwoGZXIvYXdz//token==")));
+        let (_, bytes) = read().expect("lo guardado se encuentra");
+        assert_eq!(
+            connection::parse_keychain_secret(&bytes),
+            Some(("s3cr#t/+= ñ€".into(), Some("FwoGZXIvYXdz//token==".into())))
+        );
+
+        // Cambiar las claves (p. ej. otra access key) sustituye la entrada: nunca quedan dos.
+        for round in 0..5 {
+            write(&format!("nueva-{round}"));
+            let (_, bytes) = read().expect("sigue estando");
+            assert_eq!(bytes, format!("nueva-{round}").into_bytes(), "se lee siempre la última");
+        }
+
+        // Un solo borrado basta: no queda ninguna entrada vieja.
+        block_on(platform.delete_credentials(&url)).expect("borrar del llavero");
+        assert!(read().is_none(), "borrada del todo");
     }
 }
