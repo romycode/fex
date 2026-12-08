@@ -33,6 +33,7 @@ mod properties;
 mod s3;
 mod remote;
 mod safe_fs;
+mod scope;
 mod search;
 mod sidebar;
 mod theme;

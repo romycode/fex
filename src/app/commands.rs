@@ -178,6 +178,7 @@ pub static COMMANDS: &[Command] = &[
         .keys(&["linux:mod-h", "mac:mod-shift-.", "mac:mod-shift->", "."])
         .when(|e| e.caps().hidden_files)
         .checked(|e| e.show_hidden),
+    cmd("view.home_only", |s| s.home_only, |e, cx| e.toggle_home_only(cx)).icon(Icon::Home).checked(|e| e.scope.is_some()),
     cmd("view.sort_name", |s| s.sort_name, |e, cx| e.change_sort(SortColumn::Name, cx)),
     cmd("view.sort_size", |s| s.sort_size, |e, cx| e.change_sort(SortColumn::Size, cx)),
     cmd("view.sort_date", |s| s.sort_date, |e, cx| e.change_sort(SortColumn::Modified, cx)),

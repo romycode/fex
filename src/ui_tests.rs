@@ -916,6 +916,71 @@ fn preferences_survive_a_restart() {
 }
 
 #[test]
+fn navigation_stays_in_the_home_folder() {
+    use crate::app::jobs::Notice;
+    let _config = crate::config::test_lock();
+    let config = tempfile::tempdir().unwrap();
+    crate::config::set_test_dir(Some(config.path().to_path_buf()));
+    let root = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(root.path()).unwrap();
+    let (home, outside) = (root.join("home"), root.join("fuera"));
+    std::fs::create_dir_all(home.join("docs")).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, home.join("fuga")).unwrap();
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, home.join("docs"));
+    let outside_home = |explorer: &Explorer| matches!(explorer.jobs.notice, Some(Notice::Info(text)) if text == explorer.lang.t().outside_home);
+    handle.update(&mut app, |explorer, _, cx| {
+        assert!(explorer.scope.is_none(), "en los tests, sin preferencia no hay límite");
+        explorer.home = Some(home.clone());
+        explorer.scope = Some(crate::scope::Scope::new(vec![home.clone()]));
+        explorer.navigate(outside.clone(), None, cx);
+        assert_eq!(explorer.cwd, home.join("docs"), "una ruta fuera no se abre");
+        assert!(outside_home(explorer));
+        explorer.navigate(home.join("docs/../../fuera"), None, cx);
+        assert_eq!(explorer.cwd, home.join("docs"), "`..` tampoco sirve para salir");
+        explorer.go_up(cx);
+    }).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |explorer, _, cx| {
+        assert_eq!(explorer.cwd, home);
+        assert_eq!(explorer.crumbs().len(), 1, "las migas empiezan en la carpeta personal");
+        explorer.go_up(cx);
+        assert_eq!(explorer.cwd, home, "subir se para en el límite");
+        explorer.navigate(home.join("fuga"), None, cx);
+    }).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |explorer, _, cx| {
+        assert_eq!(explorer.error.as_deref(), Some(explorer.lang.t().outside_home), "un enlace que sale no se lista");
+        assert!(explorer.entries.is_empty());
+        // Desde la paleta: sin límite se puede salir, y queda guardado.
+        explorer.toggle_home_only(cx);
+        assert!(explorer.scope.is_none());
+        assert_eq!(explorer.prefs.home_only, Some(false));
+        explorer.navigate(outside.clone(), None, cx);
+    }).unwrap();
+    app.run_until_parked();
+    handle.update(&mut app, |explorer, _, _| {
+        assert_eq!(explorer.cwd, outside);
+        assert!(explorer.error.is_none());
+    }).unwrap();
+
+    // Con el límite guardado, arrancar fuera abre la carpeta personal (la de verdad: `HOME`).
+    std::fs::write(config.path().join(crate::prefs::FILE_NAME), "home_only = true\n").unwrap();
+    let started_outside = open(&mut app, outside.clone());
+    started_outside.update(&mut app, |explorer, _, _| {
+        assert!(explorer.scope.is_some());
+        assert_eq!(Some(&explorer.cwd), explorer.home.as_ref());
+        assert!(outside_home(explorer));
+    }).unwrap();
+    crate::config::set_test_dir(None);
+}
+
+#[test]
 fn tabs_split_panes_and_concurrent_jobs() {
     let _config = crate::config::test_lock();
     let root = tempfile::tempdir().unwrap();

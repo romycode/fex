@@ -39,12 +39,16 @@ impl Explorer {
                 out.reverse();
             }
             Location::Local(path) => {
-                let (label, base) = match &self.home {
-                    Some(home) if path.starts_with(home) => (self.lang.t().home, home.as_path()),
-                    _ => ("/", Path::new("/")),
+                let (label, base): (SharedString, &Path) = match &self.home {
+                    Some(home) if path.starts_with(home) => (self.lang.t().home.into(), home.as_path()),
+                    // Con el límite activo, las migas empiezan donde empieza lo permitido.
+                    _ => match self.scope.as_ref().and_then(|scope| scope.root_of(path)) {
+                        Some(root) => (root.to_string_lossy().into_owned().into(), root),
+                        None => ("/".into(), Path::new("/")),
+                    },
                 };
                 let mut accumulated = base.to_path_buf();
-                out.push((label.into(), Location::Local(accumulated.clone())));
+                out.push((label, Location::Local(accumulated.clone())));
                 for segment in path.strip_prefix(base).unwrap_or(path).components() {
                     accumulated.push(segment);
                     out.push((

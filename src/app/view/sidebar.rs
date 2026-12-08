@@ -111,6 +111,7 @@ impl Explorer {
         let disks = places
             .disks
             .iter()
+            .filter(|path| self.allows(path))
             .enumerate()
             .map(|(i, path)| {
                 let link = row("disk", i, path, path_label(path), Icon::System, cx);

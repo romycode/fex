@@ -17,7 +17,7 @@ mod dnd;
 pub mod file_manager1;
 mod ime;
 mod file_ops;
-mod jobs;
+pub(crate) mod jobs;
 mod navigation;
 mod s3_connections;
 pub mod server_form;
@@ -290,6 +290,8 @@ pub struct Explorer {
     /// Preferencias guardadas. Solo cambian cuando el usuario cambia algo: lo que fuerzan
     /// `--light`, `--dark` o `--lang=` no se guarda.
     pub prefs: crate::prefs::Prefs,
+    /// Hasta dónde se puede navegar en local. `None` = sin límite.
+    pub scope: Option<crate::scope::Scope>,
     /// Guardado de la ventana pendiente (se espera a que se deje de redimensionar).
     prefs_task: Option<Task<()>>,
     /// Orden de los guardados (ver [`crate::prefs::save`]).
@@ -415,6 +417,7 @@ impl Explorer {
             mode: prefs.theme.unwrap_or(Mode::System),
             lang: prefs.lang.unwrap_or_else(Lang::detect),
             bindings: bindings::Bindings::default(),
+            scope: user_scope(&prefs),
             prefs,
             prefs_task: None,
             prefs_order: 0,
@@ -567,6 +570,25 @@ impl Explorer {
         self.prefs.show_hidden = Some(self.show_hidden);
         self.save_prefs(cx);
         self.reload(Vec::new(), cx);
+    }
+
+    /// Activa o quita el límite a la carpeta personal. Al activarlo fuera de ella, vuelve a casa.
+    pub fn toggle_home_only(&mut self, cx: &mut Context<Self>) {
+        self.prefs.home_only = Some(self.scope.is_none());
+        self.scope = user_scope(&self.prefs);
+        self.save_prefs(cx);
+        if self.source.is_local()
+            && !self.allows(&self.cwd.clone())
+            && let Some(home) = self.home.clone()
+        {
+            self.navigate(home, None, cx);
+        }
+        cx.notify();
+    }
+
+    /// Se puede navegar a esta ruta local (comprobación léxica, sin E/S).
+    pub fn allows(&self, path: &std::path::Path) -> bool {
+        self.scope.as_ref().is_none_or(|scope| scope.allows(path))
     }
 
     pub fn cycle_lang(&mut self, cx: &mut Context<Self>) {
@@ -1045,4 +1067,14 @@ fn paste_line(input: &mut LineInput, cx: &mut Context<Explorer>) {
     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
         input.insert(text.lines().next().unwrap_or(""));
     }
+}
+
+/// El límite que piden las preferencias: activo salvo `home_only = false`. Sin `HOME`, ninguno.
+/// Los tests trabajan en carpetas temporales: allí, sin preferencia, no hay límite.
+fn user_scope(prefs: &crate::prefs::Prefs) -> Option<crate::scope::Scope> {
+    if !prefs.home_only.unwrap_or(!cfg!(test)) {
+        return None;
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    Some(crate::scope::Scope::user(&home))
 }

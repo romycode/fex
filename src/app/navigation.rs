@@ -27,6 +27,18 @@ impl Explorer {
     /// `select` = nombre que debe quedar con el cursor (p. ej. la carpeta de la que se sube).
     /// Ir a otro sitio queda en el historial (Atrás).
     pub fn navigate_to(&mut self, location: Location, select: Option<OsString>, cx: &mut Context<Self>) {
+        // Fuera de la carpeta personal (ver `crate::scope`): no se va. La primera carga (fex
+        // lanzado desde otra carpeta, o «Mostrar en la carpeta» de otra app) abre la personal.
+        if let Location::Local(path) = &location
+            && !self.allows(path)
+        {
+            self.set_notice(super::jobs::Notice::Info(self.lang.t().outside_home), cx);
+            match self.home.clone() {
+                Some(home) if self.generation == 0 && self.allows(&home) => self.navigate(home, None, cx),
+                _ => {}
+            }
+            return;
+        }
         // `generation == 0`: primera carga, no hay de dónde venir.
         if location != self.source && self.generation > 0 {
             self.history.visit(self.current_step());
@@ -93,7 +105,15 @@ impl Explorer {
 
         let show_hidden = self.show_hidden;
         let started = Instant::now();
-        let listing = cx.background_spawn(async move { location.list(show_hidden).await });
+        // La ruta real, no el texto: un enlace simbólico no sirve para salir del límite.
+        let scope = self.scope.clone().filter(|_| location.is_local());
+        let outside = self.lang.t().outside_home;
+        let listing = cx.background_spawn(async move {
+            if let (Some(scope), Location::Local(dir)) = (&scope, &location) {
+                scope.check(dir, outside)?;
+            }
+            location.list(show_hidden).await
+        });
 
         self._list_task = Some(cx.spawn(async move |this, cx| {
             let result = listing.await;
@@ -332,6 +352,11 @@ impl Explorer {
     }
 
     pub fn go_up(&mut self, cx: &mut Context<Self>) {
+        if let Some((Location::Local(parent), _)) = self.source.parent()
+            && !self.allows(&parent)
+        {
+            return; // en el borde del límite: no hay más arriba
+        }
         if let Some((parent, child)) = self.source.parent() {
             self.navigate_to(parent, Some(child), cx);
         } else if !self.source.is_local() {
