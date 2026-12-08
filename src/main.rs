@@ -36,6 +36,7 @@ mod safe_fs;
 mod scope;
 mod search;
 mod sidebar;
+mod telemetry;
 mod theme;
 mod thumbnail;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -61,6 +62,34 @@ use icons::Assets;
 use theme::Mode;
 
 static T0: OnceLock<Instant> = OnceLock::new();
+static WINDOW_MS: OnceLock<f64> = OnceLock::new();
+
+fn round1(ms: f64) -> f64 {
+    (ms * 10.).round() / 10.
+}
+
+/// Detecta bloqueos del hilo de UI: un temporizador que debería despertar cada
+/// `TICK` y llega tarde es que algo ocupó el hilo (I/O, un render caro...). Se apunta con el
+/// último comando ejecutado. Más de 30 s de retraso es una suspensión del equipo: se ignora.
+fn watch_ui_stalls(cx: &mut App) {
+    use std::time::Duration;
+    const TICK: Duration = Duration::from_millis(250);
+    const REPORT: Duration = Duration::from_millis(150);
+    cx.spawn(async move |cx| {
+        loop {
+            let start = Instant::now();
+            cx.background_executor().timer(TICK).await;
+            let late = start.elapsed().saturating_sub(TICK);
+            if late > REPORT && late < Duration::from_secs(30) {
+                telemetry::event(
+                    "ui_stall",
+                    serde_json::json!({ "ms": telemetry::ms(late), "last_command": telemetry::last_command() }),
+                );
+            }
+        }
+    })
+    .detach();
+}
 
 fn since_start_ms() -> f64 {
     T0.get().map(|t| t.elapsed()).unwrap_or_default().as_secs_f64() * 1e3
@@ -118,6 +147,14 @@ fn main() {
                 print!("{}", app::bindings::template(Lang::detect()));
                 return;
             }
+            "--telemetry-path" => {
+                // Dónde se guarda la telemetría local (ver `telemetry.rs`).
+                match telemetry::path() {
+                    Ok(path) => println!("{}", path.display()),
+                    Err(error) => eprintln!("{error}"),
+                }
+                return;
+            }
             "--exit-after-first-frame" => exit_after_first_frame = true,
             "--light" => forced_mode = Some(Mode::Light),
             "--dark" => forced_mode = Some(Mode::Dark),
@@ -141,11 +178,19 @@ fn main() {
         return;
     }
 
+    let env = std::env::var("FEX_TELEMETRY").ok();
+    if !exit_after_first_frame && telemetry::enabled(env.as_deref(), prefs::load().telemetry) {
+        telemetry::init();
+        telemetry::session_start();
+    }
+
     application().with_assets(Assets).run(move |cx: &mut App| {
         eprintln!("[fex] app lista: {:.1} ms", since_start_ms());
+        let app_ready = since_start_ms();
         let select_dir = dir.clone();
         let window = app::tabs::open_window(cx, dir, None, move |explorer, cx| {
             eprintln!("[fex] ventana creada: {:.1} ms", since_start_ms());
+            WINDOW_MS.set(since_start_ms()).ok();
             if let Some(name) = select {
                 explorer.navigate(select_dir, Some(name), cx);
             }
@@ -160,7 +205,16 @@ fn main() {
         window
             .update(cx, |_, window, _| {
                 window.on_next_frame(move |_window, cx| {
-                    eprintln!("[fex] primer frame: {:.1} ms", since_start_ms());
+                    let first_frame = since_start_ms();
+                    eprintln!("[fex] primer frame: {:.1} ms", first_frame);
+                    telemetry::event(
+                        "startup",
+                        serde_json::json!({
+                            "app_ready_ms": round1(app_ready),
+                            "window_ms": WINDOW_MS.get().copied().map(round1),
+                            "first_frame_ms": round1(first_frame),
+                        }),
+                    );
                     if exit_after_first_frame {
                         cx.quit();
                     }
@@ -169,6 +223,10 @@ fn main() {
             .ok();
         #[cfg(target_os = "linux")]
         app::file_manager1::serve(cx);
+        if telemetry::is_active() {
+            watch_ui_stalls(cx);
+            cx.on_app_quit(|_| async { telemetry::event_now("session_end", serde_json::json!({})) }).detach();
+        }
         cx.activate(true);
     });
 }

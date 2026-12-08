@@ -382,9 +382,22 @@ pub fn run(explorer: &mut Explorer, command: &Command, cx: &mut Context<Explorer
     }
     // Desde el menú de una zona vacía, las acciones de carpeta son sobre la carpeta actual.
     explorer.background_action = explorer.menu.take().is_some_and(|menu| !menu.on_item);
+    let started = std::time::Instant::now();
+    crate::telemetry::set_last_command(command.id);
     (command.run)(explorer, cx);
+    log_command(command.id, started.elapsed());
     explorer.background_action = false;
     cx.notify();
+}
+
+/// Lo que tarda la parte síncrona (en el hilo de UI) de cada comando. Los movimientos del
+/// cursor son cientos por minuto: solo se apuntan si tardan.
+fn log_command(id: &'static str, took: std::time::Duration) {
+    let movement = id.starts_with("cursor.") || id.starts_with("select.") && id != "select.all";
+    if movement && took < std::time::Duration::from_millis(16) {
+        return;
+    }
+    crate::telemetry::event("command", serde_json::json!({ "id": id, "ms": crate::telemetry::ms(took) }));
 }
 
 /// Puntuación de coincidencia para la paleta: subcadena > iniciales > subsecuencia.

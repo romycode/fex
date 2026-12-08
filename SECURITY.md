@@ -30,6 +30,7 @@ fex is a test project written entirely by AI assistants. This file records the t
 | Changing permissions of a file swapped for a symlink | Properties never edits a symlink's permissions, and `chmod` uses `AT_SYMLINK_NOFOLLOW`. If a file is replaced by a link (for example to `~/.ssh/id_ed25519`) while the dialog is open, the change fails instead of reaching the link's target. |
 | Vulnerable dependencies | `cargo audit` runs in CI on every pull request. The exceptions and their reasons are in `.cargo/audit.toml`. |
 | CI supply chain and signing secrets | GitHub Actions are pinned to commit SHAs. The macOS signing step only runs on `main`, never on pull requests, whose code has just run on the same machine. The certificate file and the temporary keychain are deleted when the step ends. |
+| Telemetry leaving the machine | Telemetry is a local file (mode `0600`) with no network code. The home folder is replaced by `~`, but file names in error messages are kept. It can be turned off with `telemetry = false` in `prefs` or `FEX_TELEMETRY=0`. |
 
 ## Audit log
 

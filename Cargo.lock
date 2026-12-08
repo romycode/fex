@@ -2466,6 +2466,7 @@ dependencies = [
  "russh-sftp",
  "rustls",
  "rustls-native-certs",
+ "serde_json",
  "sevenz-rust2",
  "suppaftp",
  "tar",

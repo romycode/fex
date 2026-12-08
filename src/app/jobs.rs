@@ -31,6 +31,59 @@ pub enum Job {
     Rename,
 }
 
+impl Job {
+    /// Nombre estable para la telemetría.
+    pub fn name(&self) -> String {
+        match self {
+            Job::Op(op) => format!("{op:?}").to_lowercase(),
+            Job::Undo(kind) => format!("undo_{kind:?}").to_lowercase(),
+            Job::Redo(kind) => format!("redo_{kind:?}").to_lowercase(),
+            Job::Download => "download".into(),
+            Job::Compress => "compress".into(),
+            Job::Extract => "extract".into(),
+            Job::NewFolder => "new_folder".into(),
+            Job::Rename => "rename".into(),
+        }
+    }
+}
+
+/// Fin de un trabajo: duración, bytes y el tipo de cada error (sin los nombres, que ya
+/// van en `error_notice`).
+fn log_job_end(running: &Running, report: &ops::Report) {
+    use std::sync::atomic::Ordering;
+    let took = running.started.elapsed();
+    let bytes = running.progress.bytes.load(Ordering::Relaxed);
+    let errors: Vec<String> = report
+        .errors
+        .iter()
+        .take(20)
+        .map(|error| match error {
+            OpError::IntoItself(_) => "into_itself".into(),
+            OpError::Exists(_) => "exists".into(),
+            OpError::Io(_, e) => match e.raw_os_error() {
+                Some(code) => format!("{:?}/os{code}", e.kind()),
+                None => format!("{:?}", e.kind()),
+            },
+            OpError::Trash(..) => "trash".into(),
+        })
+        .collect();
+    crate::telemetry::event(
+        "job_end",
+        serde_json::json!({
+            "id": running.id,
+            "job": running.job.name(),
+            "n": running.n,
+            "done": report.done,
+            "bytes": bytes,
+            "ms": crate::telemetry::ms(took),
+            "mb_s": (took.as_secs_f64() > 0.0).then(|| ((bytes as f64 / 1e6 / took.as_secs_f64()) * 10.).round() / 10.),
+            "cancelled": running.progress.is_cancelled(),
+            "errors": report.errors.len(),
+            "error_kinds": errors,
+        }),
+    );
+}
+
 pub enum Notice {
     Done(Op, usize),
     Undone(UndoKind),
@@ -89,6 +142,15 @@ impl Jobs {
 impl Explorer {
     pub fn set_notice(&mut self, notice: Notice, cx: &mut Context<Self>) {
         let is_error = matches!(notice, Notice::Error(_));
+        if let Notice::Error(message) = &notice {
+            crate::telemetry::event(
+                "error_notice",
+                serde_json::json!({
+                    "msg": crate::telemetry::scrub(message),
+                    "last_command": crate::telemetry::last_command(),
+                }),
+            );
+        }
         self.jobs.notice = Some(notice);
         if is_error {
             self.jobs.notice_task = None;
@@ -141,6 +203,10 @@ impl Explorer {
         self.jobs.next_id += 1;
         // El progreso que ya clonó quien lanza el trabajo pasa a ser de este trabajo.
         let progress = std::mem::take(&mut self.jobs.progress);
+        crate::telemetry::event(
+            "job_start",
+            serde_json::json!({ "id": id, "job": job.name(), "n": n, "backend": self.source.kind_name() }),
+        );
         self.jobs.busy.push(Running { id, job, n, progress, started: std::time::Instant::now() });
         self.menu = None;
         cx.notify();
@@ -197,6 +263,9 @@ impl Explorer {
         undo: Option<Undo>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(running) = self.jobs.busy.iter().find(|running| running.id == id) {
+            log_job_end(running, &report);
+        }
         self.jobs.busy.retain(|running| running.id != id);
         if let Some(u) = undo {
             // Deshacer y rehacer se pasan la inversa entre pilas; si fallan, vuelve a la suya

@@ -280,6 +280,24 @@ Para validar el uso diario en una máquina real, comprueba navegación y ordenac
 
 Las comprobaciones de metadatos detectan cambios entre pasos de una operación. La validación pendiente incluye modificaciones externas durante la eliminación recursiva, pérdida de alimentación y sistemas de archivos de red. Un cierre forzado puede dejar un directorio temporal oculto `.fex-copy-*` en el destino. Las copias de enlaces simbólicos conservan el enlace, mientras que sus atributos extendidos siguen pendientes.
 
+## Telemetría local
+
+fex apunta eventos en un fichero JSONL para depurar el uso diario. **No se envía nada a la red**: el fichero solo sale de la máquina si lo compartes tú.
+
+- Linux: `~/.local/state/fex/telemetry.jsonl` (o `$XDG_STATE_HOME/fex/`). macOS: `~/Library/Logs/fex/telemetry.jsonl`. `fex --telemetry-path` imprime la ruta.
+- Una línea por evento con `ts` (ms Unix), `pid` y `ev`:
+  - `session_start` y `session_end`: versión, sistema, Wayland o X11, escritorio.
+  - `startup`: tiempos hasta la app lista, la ventana y el primer frame.
+  - `command`: id del comando y lo que tardó en el hilo de UI. Los movimientos de cursor solo si pasan de 16 ms.
+  - `list` y `list_error`: backend, número de entradas y duración. Los refrescos solo si pasan de 100 ms o fallan.
+  - `job_start` y `job_end`: tipo de operación, elementos, bytes, duración, MB/s, cancelación y tipo de cada error.
+  - `error_notice`: cada error que ve el usuario, con el último comando.
+  - `ui_stall`: el hilo de UI estuvo bloqueado más de 150 ms, con el último comando.
+  - `panic`: mensaje, fichero y línea, hilo y último comando.
+- La carpeta personal se escribe como `~`, pero los nombres de archivos y carpetas que salgan en los errores sí aparecen. Revísalo antes de compartirlo.
+- Pasados 8 MiB pasa a `telemetry.old.jsonl`, así que ocupa como mucho 16 MiB.
+- Se desactiva con `telemetry = false` en `prefs` o con `FEX_TELEMETRY=0` (la variable manda).
+
 ## Medir en Linux
 
 ```sh

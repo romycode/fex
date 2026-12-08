@@ -19,6 +19,34 @@ use crate::{
     watch::DirWatcher,
 };
 
+/// Listados: los de navegar siempre; los refrescos (el watcher puede lanzar varios por
+/// segundo) solo si tardan o fallan.
+fn log_listing(source: &Location, refresh: bool, took: Duration, result: &io::Result<Vec<Entry>>) {
+    use crate::telemetry;
+    match result {
+        Ok(_) if refresh && took < Duration::from_millis(100) => {}
+        Ok(entries) => telemetry::event(
+            "list",
+            serde_json::json!({
+                "backend": source.kind_name(),
+                "entries": entries.len(),
+                "ms": telemetry::ms(took),
+                "refresh": refresh,
+            }),
+        ),
+        Err(error) => telemetry::event(
+            "list_error",
+            serde_json::json!({
+                "backend": source.kind_name(),
+                "kind": format!("{:?}", error.kind()),
+                "os_error": error.raw_os_error(),
+                "msg": telemetry::scrub(&error.to_string()),
+                "ms": telemetry::ms(took),
+            }),
+        ),
+    }
+}
+
 impl Explorer {
     pub fn navigate(&mut self, dir: PathBuf, select: Option<OsString>, cx: &mut Context<Self>) {
         self.navigate_to(Location::Local(dir), select, cx);
@@ -123,6 +151,7 @@ impl Explorer {
                     return; // hay una carga más reciente
                 }
                 this.loading = false;
+                log_listing(&this.source, refresh, took, &result);
                 match result {
                     Ok(entries) => this.apply_listing(entries, refresh, select, took, generation, cx),
                     Err(e) if this.source.is_local() && refresh && e.kind() == io::ErrorKind::NotFound => {

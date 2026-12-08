@@ -12,6 +12,7 @@
 //! window = 1200x800
 //! maximized = false
 //! home_only = false     # salir de la carpeta personal (por defecto, no)
+//! telemetry = true      # eventos en un fichero local (ver `crate::telemetry`)
 //! ```
 
 use std::io;
@@ -37,6 +38,8 @@ pub struct Prefs {
     pub grid: Option<bool>,
     /// Navegar solo por la carpeta personal y lo montado por el usuario (ver [`crate::scope`]).
     pub home_only: Option<bool>,
+    /// Telemetría local (ver [`crate::telemetry`]). Sin valor: activada.
+    pub telemetry: Option<bool>,
 }
 
 fn sort_name(column: SortColumn) -> &'static str {
@@ -99,6 +102,7 @@ impl Prefs {
                 "maximized" => prefs.maximized = boolean(value),
                 "grid" => prefs.grid = boolean(value),
                 "home_only" => prefs.home_only = boolean(value),
+                "telemetry" => prefs.telemetry = boolean(value),
                 _ => {}
             }
         }
@@ -134,6 +138,9 @@ impl Prefs {
         }
         if let Some(home_only) = self.home_only {
             field("home_only", home_only.to_string());
+        }
+        if let Some(telemetry) = self.telemetry {
+            field("telemetry", telemetry.to_string());
         }
         out
     }
@@ -189,6 +196,7 @@ mod tests {
             maximized: Some(false),
             grid: Some(true),
             home_only: Some(false),
+            telemetry: Some(false),
         };
         assert_eq!(Prefs::parse(&prefs.serialize()), prefs);
         assert_eq!(Prefs::parse(""), Prefs::default());

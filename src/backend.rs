@@ -32,6 +32,17 @@ pub enum Location {
     Remote(RemotePath),
 }
 
+impl Location {
+    /// Nombre corto del backend, para la telemetría.
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Location::Local(_) => "local",
+            Location::S3(_) => "s3",
+            Location::Remote(_) => "remote",
+        }
+    }
+}
+
 /// Un elemento concreto de algún backend: lo que se copia, mueve o borra.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Item {

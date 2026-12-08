@@ -280,6 +280,24 @@ To validate daily use on a real machine, check navigation and sorting during ref
 
 The metadata checks detect changes between the steps of an operation. Pending validation includes external modifications during recursive deletion, power loss and network file systems. A forced shutdown can leave a hidden temporary directory `.fex-copy-*` at the destination. Copies of symbolic links preserve the link, while their extended attributes are still pending.
 
+## Local telemetry
+
+fex records events in a JSONL file to debug daily use. **Nothing is sent over the network**: the file only leaves the machine if you share it.
+
+- Linux: `~/.local/state/fex/telemetry.jsonl` (or `$XDG_STATE_HOME/fex/`). macOS: `~/Library/Logs/fex/telemetry.jsonl`. `fex --telemetry-path` prints the path.
+- One line per event, with `ts` (Unix ms), `pid` and `ev`:
+  - `session_start` and `session_end`: version, OS, Wayland or X11, desktop.
+  - `startup`: time to app ready, window and first frame.
+  - `command`: command id and how long it took on the UI thread. Cursor moves only when over 16 ms.
+  - `list` and `list_error`: backend, entry count and duration. Refreshes only when over 100 ms or failing.
+  - `job_start` and `job_end`: operation, items, bytes, duration, MB/s, cancellation and the kind of each error.
+  - `error_notice`: every error the user sees, with the last command.
+  - `ui_stall`: the UI thread was blocked for more than 150 ms, with the last command.
+  - `panic`: message, file and line, thread and last command.
+- The home folder is written as `~`, but file and folder names that appear in errors are kept. Check it before sharing.
+- Past 8 MiB it moves to `telemetry.old.jsonl`, so it takes at most 16 MiB.
+- Turn it off with `telemetry = false` in `prefs` or `FEX_TELEMETRY=0` (the variable wins).
+
 ## Measuring on Linux
 
 ```sh
