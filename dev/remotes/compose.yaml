@@ -1,0 +1,105 @@
+# Servidores de prueba para fex, solo con imágenes publicadas: S3 (RustFS), SFTP (atmoz/sftp)
+# y FTP/FTPS (vsftpd).
+# Primera vez: ./setup.sh   (genera la CA, el certificado FTPS y la clave SSH de cliente)
+# Arrancar:    docker compose up -d --wait
+# Parar:       docker compose down        (añade -v para borrar los datos)
+name: fex-remotes
+
+services:
+  s3:
+    image: docker.io/rustfs/rustfs:1.0.7   # MinIO ya no publica imágenes
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: fexadmin
+      RUSTFS_SECRET_KEY: fexadmin-secret
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "127.0.0.1:9000:9000"   # API S3
+      - "127.0.0.1:9001:9001"   # consola web
+    volumes:
+      - s3-data:/data
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9000"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  s3-init:
+    image: docker.io/amazon/aws-cli:2.43.3
+    restart: "no"
+    depends_on:
+      s3:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: fexadmin
+      AWS_SECRET_ACCESS_KEY: fexadmin-secret
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ENDPOINT_URL: http://s3:9000
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until aws s3 ls >/dev/null 2>&1; do sleep 1; done
+        for b in fex-test fex-otro; do aws s3 mb "s3://$$b" 2>/dev/null || true; done
+        echo 'hola desde S3' > /tmp/hola.txt
+        aws s3 cp /tmp/hola.txt s3://fex-test/carpeta/hola.txt
+        aws s3 ls --recursive s3://fex-test
+
+  sftp:
+    image: docker.io/atmoz/sftp@sha256:c5fb9e4beb8b7054a4c0b65c5e11df47cc20da95ad6002e88aecff62bab06372  # alpine
+    restart: unless-stopped
+    command: ["fex:clave-sftp:1001:1001:data"]
+    ports:
+      - "127.0.0.1:2222:22"
+    volumes:
+      - ./certs/client_ed25519.pub:/home/fex/.ssh/keys/client_ed25519.pub:ro
+      - ./certs/ssh_host_ed25519_key:/etc/ssh/ssh_host_ed25519_key:ro
+      - ./certs/ssh_host_ed25519_key.pub:/etc/ssh/ssh_host_ed25519_key.pub:ro
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "22"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # vsftpd: con TLS exige cifrado, así que hay dos instancias sobre los mismos datos.
+  ftps:
+    image: docker.io/delfer/alpine-ftp-server@sha256:8bb646a1dca7b0e796650c138c6318a369afa5a0399b8e6410188d245b7c7a5a  # latest
+    restart: unless-stopped
+    environment:
+      USERS: "fex|clave-ftp|/ftp/fex|1000"
+      ADDRESS: 127.0.0.1
+      MIN_PORT: "40000"
+      MAX_PORT: "40009"
+      TLS_CERT: /certs/ftp.crt
+      TLS_KEY: /certs/ftp.key
+    ports:
+      - "127.0.0.1:2121:21"
+      - "127.0.0.1:40000-40009:40000-40009"
+    volumes:
+      - ./certs/ftp.crt:/certs/ftp.crt:ro
+      - ./certs/ftp.key:/certs/ftp.key:ro
+      - ftp-data:/ftp/fex
+    healthcheck: &ftp-health
+      test: ["CMD", "nc", "-z", "127.0.0.1", "21"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  ftp:
+    image: docker.io/delfer/alpine-ftp-server@sha256:8bb646a1dca7b0e796650c138c6318a369afa5a0399b8e6410188d245b7c7a5a  # latest
+    restart: unless-stopped
+    environment:
+      USERS: "fex|clave-ftp|/ftp/fex|1000"
+      ADDRESS: 127.0.0.1
+      MIN_PORT: "40010"
+      MAX_PORT: "40019"
+    ports:
+      - "127.0.0.1:2122:21"
+      - "127.0.0.1:40010-40019:40010-40019"
+    volumes:
+      - ftp-data:/ftp/fex
+    healthcheck: *ftp-health
+
+volumes:
+  s3-data:
+  ftp-data:
