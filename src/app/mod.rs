@@ -25,6 +25,7 @@ pub(crate) mod servers;
 pub mod tabs;
 pub mod preview;
 pub mod selection;
+pub mod settings;
 mod tools;
 mod view;
 
@@ -197,6 +198,8 @@ pub enum Modal {
     Preview(preview::Preview),
     /// Renombrar varios a la vez.
     BatchRename(batch::BatchRename),
+    /// Ajustes (`Ctrl+,`).
+    Settings(settings::Settings),
     Errors(Vec<String>),
 }
 
@@ -822,6 +825,8 @@ impl Explorer {
         let key = k.key.as_str();
         let command = Platform::CURRENT.command(m);
         let ch = k.key_char.as_deref();
+        // Para los campos de texto: ⌘←/⌘→ de macOS como Inicio/Fin, y qué mueve por palabras.
+        let (text_key, word) = Platform::CURRENT.text_key(key, m);
 
         // En los campos de texto ya se trata cada tecla aquí: que el sistema no la escriba otra
         // vez por la entrada de texto (IME).
@@ -834,6 +839,10 @@ impl Explorer {
         // Lo modal captura el teclado antes que los comandos.
         match &mut self.modal {
             Modal::None => {}
+            Modal::Settings(_) => {
+                self.settings_key(key, m.shift, cx);
+                return;
+            }
             Modal::Errors(_) => {
                 if key == "escape" || key == "enter" {
                     self.modal = Modal::None;
@@ -849,7 +858,7 @@ impl Explorer {
                         }
                     }
                     (true, "a") => form.select_all(),
-                    _ => match form.key(key, m.shift, ch, command || m.control) {
+                    _ => match form.key(text_key, m.shift, ch, word) {
                         server_form::Outcome::Save => self.save_server(cx),
                         server_form::Outcome::Cancel => self.modal = Modal::None,
                         server_form::Outcome::Continue => {}
@@ -862,7 +871,7 @@ impl Explorer {
                 match (command, key) {
                     (true, "v") => paste_line(&mut prompt.input, cx),
                     (true, "a") => prompt.input.select_all(),
-                    _ => match prompt.input.key(key, ch, m.control) {
+                    _ => match prompt.input.key(text_key, ch, word) {
                         InputResult::Commit => self.submit_server_password(cx),
                         InputResult::Cancel => self.modal = Modal::None,
                         InputResult::Continue => {}
@@ -878,7 +887,7 @@ impl Explorer {
                             batch.insert(text.lines().next().unwrap_or(""));
                         }
                     }
-                    _ => match batch.key(key, m.shift, ch, command || m.control) {
+                    _ => match batch.key(text_key, m.shift, ch, word) {
                         InputResult::Commit => self.apply_batch_rename(cx),
                         InputResult::Cancel => self.modal = Modal::None,
                         InputResult::Continue => {}
@@ -937,7 +946,7 @@ impl Explorer {
                         }
                     }
                     (true, "a") => form.select_all(),
-                    _ => match form.key(key, m.shift, ch, command || m.control) {
+                    _ => match form.key(text_key, m.shift, ch, word) {
                         connection_form::Outcome::Save => self.save_connection(cx),
                         connection_form::Outcome::Cancel => self.modal = Modal::None,
                         connection_form::Outcome::Continue => {}
@@ -952,7 +961,7 @@ impl Explorer {
                 } else if command && key == "a" {
                     palette.input.select_all();
                 } else {
-                    self.palette_key(key, ch, command || m.control, cx);
+                    self.palette_key(text_key, ch, word, cx);
                 }
                 cx.notify();
                 return;
@@ -990,7 +999,7 @@ impl Explorer {
                         self.search_changed(cx);
                     }
                     (true, "a") => search.input.select_all(),
-                    _ => match search.input.key(key, ch, command || m.control) {
+                    _ => match search.input.key(text_key, ch, word) {
                         InputResult::Commit => self.open_search_hit(None, cx),
                         InputResult::Cancel => self.modal = Modal::None,
                         InputResult::Continue => self.search_changed(cx),
@@ -1010,7 +1019,7 @@ impl Explorer {
                         self.find_changed(cx);
                     }
                     (true, "a") => find.input.select_all(),
-                    _ => match find.input.key(key, ch, command || m.control) {
+                    _ => match find.input.key(text_key, ch, word) {
                         InputResult::Commit => self.modal = Modal::None,
                         InputResult::Cancel => self.cancel_find(cx),
                         InputResult::Continue => self.find_changed(cx),
@@ -1024,7 +1033,7 @@ impl Explorer {
                 match (command, key) {
                     (true, "v") => paste_line(input, cx),
                     (true, "a" | "l") => input.select_all(),
-                    _ => match input.key(key, ch, command || m.control) {
+                    _ => match input.key(text_key, ch, word) {
                         InputResult::Commit => self.commit_location(cx),
                         InputResult::Cancel => self.modal = Modal::None,
                         InputResult::Continue => {}
@@ -1037,7 +1046,7 @@ impl Explorer {
                 match (command, key) {
                     (true, "v") => paste_line(&mut r.input, cx),
                     (true, "a") => r.input.select_all(),
-                    _ => match r.input.key(key, ch, m.control) {
+                    _ => match r.input.key(text_key, ch, word) {
                         InputResult::Commit => self.commit_rename(cx),
                         InputResult::Cancel => self.modal = Modal::None,
                         InputResult::Continue => {}

@@ -312,6 +312,18 @@ fn user_config_keymap_and_s3_connections_end_to_end() {
         assert!(matches!(e.modal, Modal::Rename(_)));
     }).unwrap();
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1, "`n` crea la carpeta");
+    // Ctrl+Fin / Ctrl+Inicio llevan el cursor al final / principio del nombre.
+    let rename_cursor = |app: &mut HeadlessAppContext| {
+        handle.update(app, |e, _, _| {
+            let Modal::Rename(r) = &e.modal else { panic!("debería seguir renombrando") };
+            (r.input.cursor, r.input.sel.clone(), r.input.text.len())
+        }).unwrap()
+    };
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "ctrl-end")).unwrap();
+    let (cursor, sel, len) = rename_cursor(&mut app);
+    assert_eq!((cursor, sel), (len, None), "Ctrl+Fin va al final");
+    app.update_window(handle.into(), |_, window, cx| key(window, cx, "ctrl-home")).unwrap();
+    assert_eq!(rename_cursor(&mut app).0, 0, "Ctrl+Inicio va al principio");
     app.update_window(handle.into(), |_, window, cx| key(window, cx, "escape")).unwrap();
 
     // ---- conexiones S3: sin fichero hay una con las credenciales del sistema
@@ -977,6 +989,67 @@ fn navigation_stays_in_the_home_folder() {
         assert_eq!(Some(&explorer.cwd), explorer.home.as_ref());
         assert!(outside_home(explorer));
     }).unwrap();
+    crate::config::set_test_dir(None);
+}
+
+#[test]
+fn settings_dialog_changes_and_saves_preferences() {
+    use crate::app::settings::Row;
+    let _config = crate::config::test_lock();
+    let config = tempfile::tempdir().unwrap();
+    crate::config::set_test_dir(Some(config.path().to_path_buf()));
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join(".oculto"), "x").unwrap();
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    let handle = open(&mut app, folder.path().to_path_buf());
+    let press = |app: &mut HeadlessAppContext, keys: &[&'static str]| {
+        for k in keys {
+            app.update_window(handle.into(), |_, window, cx| key(window, cx, k)).unwrap();
+        }
+        app.run_until_parked();
+    };
+    press(&mut app, &["ctrl-,"]);
+    screenshot(&mut app, handle, "settings");
+    handle.update(&mut app, |explorer, _, _| {
+        let Modal::Settings(settings) = &explorer.modal else { panic!("Ctrl+, abre los ajustes") };
+        assert_eq!(settings.focused(), Row::Theme);
+        assert_eq!(explorer.mode, Mode::System);
+    }).unwrap();
+    // Tema: → pasa a Claro. Idioma: → del sistema a Español. Vista: → iconos.
+    press(&mut app, &["right", "down", "right", "down", "right"]);
+    // Ocultos: Espacio. Orden: → Tamaño. Descendente: Espacio. Límite: → lo enciende.
+    press(&mut app, &["down", "space", "down", "right", "down", "space", "down", "right"]);
+    handle.update(&mut app, |explorer, _, _| {
+        assert_eq!(explorer.mode, Mode::Light);
+        assert_eq!(explorer.prefs.lang, Some(crate::i18n::Lang::Es));
+        assert!(explorer.grid);
+        assert!(explorer.show_hidden);
+        assert_eq!((explorer.sort_column, explorer.sort_descending), (SortColumn::Size, true));
+        assert!(explorer.scope.is_some());
+    }).unwrap();
+    // Idioma de vuelta al del sistema: ya no queda guardado.
+    handle.update(&mut app, |explorer, _, cx| explorer.set_settings_choice(Row::Lang, 0, cx)).unwrap();
+    let file = config.path().join(crate::prefs::FILE_NAME);
+    let mut saved = crate::prefs::Prefs::default();
+    for _ in 0..300 {
+        app.run_until_parked();
+        saved = crate::prefs::Prefs::parse(&std::fs::read_to_string(&file).unwrap_or_default());
+        if saved.home_only == Some(true) && saved.lang.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(saved.theme, Some(Mode::Light));
+    assert_eq!(saved.lang, None);
+    assert_eq!((saved.grid, saved.show_hidden), (Some(true), Some(true)));
+    assert_eq!((saved.sort, saved.descending), (Some(SortColumn::Size), Some(true)));
+    assert_eq!(saved.home_only, Some(true));
+    press(&mut app, &["escape"]);
+    handle.update(&mut app, |explorer, _, _| assert!(matches!(explorer.modal, Modal::None))).unwrap();
     crate::config::set_test_dir(None);
 }
 

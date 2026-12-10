@@ -185,6 +185,7 @@ pub static COMMANDS: &[Command] = &[
     cmd("view.theme", |s| s.cycle_theme, |e, cx| e.cycle_theme(cx)).icon(Icon::Contrast).keys(&["t"]),
     cmd("view.lang", |s| s.cycle_lang, |e, cx| e.cycle_lang(cx)).icon(Icon::Globe).keys(&["i"]),
     cmd("app.palette", |s| s.palette, |e, cx| e.open_palette(cx)).keys(&["mod-k", "mod-shift-p"]).hidden(),
+    cmd("app.settings", |s| s.settings, |e, cx| e.open_settings(cx)).icon(Icon::Settings).keys(&["mod-comma"]),
     cmd("app.edit_keymap", |s| s.edit_keymap, |e, cx| e.edit_keymap(cx)).icon(Icon::Pencil),
     cmd("app.reload_keymap", |s| s.reload_keymap, |e, cx| e.reload_keymap(cx)).icon(Icon::Refresh),
     cmd("app.quit", |s| s.quit, |_, cx| cx.quit()).keys(&["mod-q", "q"]).when(|e| e.jobs.busy.is_empty()),

@@ -206,7 +206,8 @@ impl Explorer {
             .child(
                 icon_button("theme", theme_icon, theme_label, self.shortcut(theme), false, *t)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| commands::run(this, theme, cx))),
-            );
+            )
+            .children(self.command_button("app.settings", t, cx));
 
         div()
             .flex_none()

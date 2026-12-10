@@ -12,6 +12,7 @@ GPUI comes from Zed `main`, pinned to commit `d2a4fb6`. It uses wgpu on Linux an
 ## What it does
 
 - **Command palette** (`Ctrl+K` / `⌘K`): find and run any available action, shown with its shortcut.
+- **Settings** (`Ctrl+,` / `⌘,`, or the toolbar button): theme, language, view, hidden files, sort order, staying in the home folder, keyboard shortcuts and default file manager. Each change applies and is saved right away. Keyboard works too: `↑`/`↓` move between rows, `←`/`→` between options and `Space` toggles.
 - Virtualized list (`uniform_list`): only visible rows are painted; it handles 100k+ entries.
 - The window paints first and the listing arrives afterwards (`background_spawn`).
 - Listing does not call `stat`: it uses `d_type` via `file_type()`. Size and date arrive in a second pass in the background.
@@ -119,6 +120,7 @@ Shortcuts on Linux:
 | right click | context menu |
 | `Esc` | close menu / clear selection |
 | `Ctrl+K` / `Ctrl+Shift+P` | command palette |
+| `Ctrl+,` | settings |
 | `q` / `Ctrl+Q` | quit |
 
 On macOS, `⌘` replaces `Ctrl` in shortcuts and when toggling selection with a click. Hidden files are toggled with `⇧⌘.`. To move to the trash use `⌘⌫`, and for permanent deletion `⇧⌘⌫`.

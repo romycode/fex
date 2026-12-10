@@ -78,6 +78,7 @@ icons! {
     Undo => "undo",
     Eject => "eject",
     Redo => "redo",
+    Settings => "settings",
     Server => "server",
     Columns => "columns",
     List => "list",

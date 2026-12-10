@@ -63,6 +63,13 @@ impl LineInput {
             .map_or(0, |(i, c)| i + c.len_utf8())
     }
 
+    fn next_word(&self) -> usize {
+        let s = &self.text[self.cursor..];
+        let start = s.find(|c: char| c.is_alphanumeric()).unwrap_or(s.len());
+        let end = s[start..].find(|c: char| !c.is_alphanumeric()).map_or(s.len(), |i| start + i);
+        self.cursor + end
+    }
+
     /// Borra la selección si la hay. Devuelve true si borró algo.
     fn delete_sel(&mut self) -> bool {
         match self.sel.take() {
@@ -221,7 +228,8 @@ impl LineInput {
             (_, "right") if self.sel.is_some() => self.cursor = self.sel.take().unwrap().end,
             (true, "left") => self.cursor = self.prev_word(),
             (false, "left") => self.cursor = self.prev(),
-            (_, "right") => self.cursor = self.next(),
+            (true, "right") => self.cursor = self.next_word(),
+            (false, "right") => self.cursor = self.next(),
             (_, "home") => {
                 self.sel = None;
                 self.cursor = 0
@@ -272,6 +280,23 @@ mod tests {
         i.select_all();
         i.key("backspace", None, false);
         assert_eq!(i.text, "");
+    }
+
+    #[test]
+    fn word_moves_and_line_ends() {
+        let mut i = LineInput::new("foto de niño.jpg".into(), 0);
+        i.key("right", None, true);
+        assert_eq!(i.cursor, "foto".len());
+        i.key("right", None, true);
+        assert_eq!(i.cursor, "foto de".len());
+        i.key("right", None, true);
+        assert_eq!(i.cursor, "foto de niño".len());
+        i.key("left", None, true);
+        assert_eq!(i.cursor, "foto de ".len());
+        i.key("end", None, true);
+        assert_eq!(i.cursor, i.text.len());
+        i.key("home", None, true);
+        assert_eq!(i.cursor, 0);
     }
 
     #[test]

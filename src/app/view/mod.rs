@@ -8,6 +8,7 @@ mod list;
 mod overlays;
 mod panes;
 mod server;
+mod settings;
 mod sidebar;
 mod status;
 mod toolbar;
@@ -198,6 +199,7 @@ impl Render for Explorer {
             Modal::Connection(form) => Some(self.render_connection(form, &t, cx).into_any_element()),
             Modal::BatchRename(batch) => Some(self.render_batch_rename(batch, &t, cx).into_any_element()),
             Modal::Preview(preview) => Some(self.render_preview(preview, &t, cx).into_any_element()),
+            Modal::Settings(settings) => Some(self.render_settings(settings.focused(), &t, cx).into_any_element()),
             Modal::Server(form) => Some(self.render_server_form(form, &t, cx).into_any_element()),
             Modal::ServerPassword(prompt) => Some(self.render_password_prompt(prompt, &t, cx).into_any_element()),
             Modal::HostKey(prompt) => Some(self.render_host_key(prompt, &t, cx).into_any_element()),

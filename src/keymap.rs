@@ -42,6 +42,22 @@ impl Platform {
         }
     }
 
+    /// Tecla para un campo de texto, con las convenciones de cada sistema: la tecla que entiende
+    /// `LineInput::key` y si mueve o borra por palabras.
+    /// - Linux: Ctrl+←/→/⌫ por palabras; Ctrl+Inicio/Fin como Inicio/Fin.
+    /// - macOS: ⌘←/⌘→ son Inicio/Fin (los teclados de Mac no suelen tenerlas); ⌥←/→/⌫ por
+    ///   palabras; ⌘⌫ sigue borrando la palabra. ⌃← y ⌃→ son del sistema (cambiar de escritorio).
+    pub fn text_key<'a>(self, key: &'a str, m: &Modifiers) -> (&'a str, bool) {
+        match self {
+            Self::Linux => (key, m.control),
+            Self::Mac => match key {
+                "left" if m.platform => ("home", false),
+                "right" if m.platform => ("end", false),
+                _ => (key, m.alt || (m.platform && key == "backspace")),
+            },
+        }
+    }
+
     /// Programa que abre ficheros con la aplicación predeterminada.
     pub fn opener(self) -> &'static str {
         match self {
@@ -95,7 +111,9 @@ impl<'a> Chord<'a> {
             // En Linux `mod` y `ctrl` son Control. Super nunca forma parte de un atajo.
             Platform::Linux => !m.platform && m.control == (self.command || self.ctrl),
         };
-        modifiers && m.alt == self.alt && m.shift == self.shift && keystroke.key.eq_ignore_ascii_case(self.key)
+        // `comma`: la coma separa atajos en el fichero `keymap`, así que tiene nombre propio.
+        let key = if self.key == "comma" { "," } else { self.key };
+        modifiers && m.alt == self.alt && m.shift == self.shift && keystroke.key.eq_ignore_ascii_case(key)
     }
 
     /// Etiqueta para mostrar: `Ctrl+Mayús+N` en Linux, `⇧⌘N` en macOS.
@@ -157,6 +175,7 @@ fn key_label(key: &str, lang: Lang, platform: Platform) -> String {
         "home" => "Home",
         "end" if mac => "↘",
         "end" => "End",
+        "comma" => ",",
         _ => return key.to_uppercase(),
     };
     named.to_owned()
@@ -185,6 +204,25 @@ mod tests {
     }
 
     #[test]
+    fn text_keys_follow_each_platform() {
+        let text = |spec, platform: Platform| {
+            let k = press(spec);
+            let (key, word) = platform.text_key(&k.key, &k.modifiers);
+            (key.to_owned(), word)
+        };
+        assert_eq!((text("ctrl-home", Linux)), ("home".into(), true));
+        assert_eq!((text("ctrl-left", Linux)), ("left".into(), true));
+        assert_eq!((text("alt-left", Linux)), ("left".into(), false));
+        assert_eq!((text("cmd-left", Mac)), ("home".into(), false));
+        assert_eq!((text("cmd-right", Mac)), ("end".into(), false));
+        assert_eq!((text("alt-right", Mac)), ("right".into(), true));
+        assert_eq!((text("alt-backspace", Mac)), ("backspace".into(), true));
+        assert_eq!((text("cmd-backspace", Mac)), ("backspace".into(), true));
+        assert_eq!((text("ctrl-end", Mac)), ("end".into(), false));
+        assert_eq!((text("ctrl-left", Mac)), ("left".into(), false));
+    }
+
+    #[test]
     fn parses_modifiers_and_dash_key() {
         let c = Chord::parse("mod-shift-n", Linux).unwrap();
         assert!(c.command && c.shift && !c.alt && !c.ctrl);
@@ -193,6 +231,10 @@ mod tests {
         assert_eq!(Chord::parse("-", Mac).unwrap().key, "-");
         assert!(Chord::parse("hyper-x", Linux).is_none());
         assert!(Chord::parse("", Linux).is_none());
+        let comma = Chord::parse("mod-comma", Linux).unwrap();
+        assert!(comma.matches(&press("ctrl-,"), Linux));
+        assert_eq!(comma.label(Lang::Es, Linux), "Ctrl+,");
+        assert_eq!(Chord::parse("mod-comma", Mac).unwrap().label(Lang::Es, Mac), "⌘,");
     }
 
     #[test]

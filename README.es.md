@@ -12,6 +12,7 @@ GPUI viene de Zed `main`, fijado al commit `d2a4fb6`. Usa wgpu en Linux y Metal 
 ## Qué hace
 
 - **Paleta de comandos** (`Ctrl+K` / `⌘K`): busca y ejecuta cualquier acción disponible, con su atajo.
+- **Ajustes** (`Ctrl+,` / `⌘,`, o el botón de la barra): tema, idioma, vista, archivos ocultos, orden, límite a la carpeta personal, atajos de teclado y explorador predeterminado. Cada cambio se aplica y se guarda al momento. Se manejan también con el teclado: `↑`/`↓` cambian de fila, `←`/`→` de opción y `Espacio` alterna.
 - Lista virtualizada (`uniform_list`): solo se pintan las filas visibles, aguanta 100k+ entradas.
 - La ventana pinta primero y el listado llega después (`background_spawn`).
 - El listado no hace `stat`: usa `d_type` vía `file_type()`. Tamaño y fecha llegan en una segunda pasada en background.
@@ -119,6 +120,7 @@ Atajos en Linux:
 | clic derecho | menú contextual |
 | `Esc` | cerrar menú / quitar selección |
 | `Ctrl+K` / `Ctrl+Shift+P` | paleta de comandos |
+| `Ctrl+,` | ajustes |
 | `q` / `Ctrl+Q` | salir |
 
 En macOS usa `⌘` en los atajos con `Ctrl` y para alternar la selección con clic. Los archivos ocultos se alternan con `⇧⌘.`. Para mover a la papelera usa `⌘⌫`, y para el borrado permanente `⇧⌘⌫`.
