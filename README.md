@@ -265,14 +265,16 @@ cargo build --release --locked --target aarch64-apple-darwin
 
 From the repository, run `make install` to build and install Fex to `~/.local/bin/fex`. The installer detects Linux or macOS on Apple Silicon and builds in release mode for the machine's CPU (`target-cpu=native`, ThinLTO and a single codegen unit). On macOS you need an arm64 Rust toolchain. The binary may require instructions that are not available on other processors. You can change the destination with `make install BINDIR=/path/to/bin`.
 
-Each platform's workflow produces a downloadable package as a run artifact. You can also build it with:
+Ready-made packages for Linux x86_64 and macOS on Apple Silicon are on the [GitHub releases page](https://github.com/romycode/fex/releases), with their SHA-256 checksums in `SHA256SUMS`. The Linux binary is built on Ubuntu 24.04 and needs glibc 2.39 or newer. To publish a release, set `version` in `Cargo.toml` (and in `packaging/macos/Info.plist`), commit, and push a `v<version>` tag, for example `git tag v0.2.0 && git push origin v0.2.0`. Versions with a dash (`0.2.0-beta.1`) are published as prereleases.
+
+Each platform's workflow also produces a downloadable package as a run artifact. You can also build it with:
 
 ```sh
 ./scripts/package.sh
 ```
 
 - Linux produces `dist/fex-linux-x86_64.tar.gz` (or the machine's architecture). Extract the archive and run `./fex/install.sh`. It installs the binary in `~/.local/bin` and the launcher entry in the user's applications directory. The installer needs Python 3.
-- macOS produces `dist/Fex-macos-arm64.zip`. Extract `Fex.app` and copy it to Applications. This beta's package is built without a Developer ID signature or notarization.
+- macOS produces `dist/Fex-macos-arm64.zip`. Extract `Fex.app` and copy it to Applications. This beta's package is built without a Developer ID signature or notarization: macOS blocks it the first time; open it with right click → Open, or run `xattr -dr com.apple.quarantine /Applications/Fex.app`.
 
 ## Beta validation
 

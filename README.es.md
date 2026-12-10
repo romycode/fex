@@ -265,14 +265,16 @@ cargo build --release --locked --target aarch64-apple-darwin
 
 Desde el repositorio, ejecuta `make install` para compilar e instalar Fex en `~/.local/bin/fex`. El instalador detecta Linux o macOS con Apple Silicon y compila en modo release para la CPU de la máquina (`target-cpu=native`, ThinLTO y una unidad de generación de código). En macOS necesitas un toolchain de Rust arm64. El binario puede requerir instrucciones que no estén disponibles en otros procesadores. Puedes cambiar el destino con `make install BINDIR=/ruta/al/bin`.
 
-El workflow de cada plataforma genera un paquete descargable como artefacto de la ejecución. También puedes generarlo con:
+Hay paquetes listos para Linux x86_64 y macOS con Apple Silicon en la [página de releases de GitHub](https://github.com/romycode/fex/releases), con sus sumas SHA-256 en `SHA256SUMS`. El binario de Linux se compila en Ubuntu 24.04 y necesita glibc 2.39 o posterior. Para publicar una versión, ajusta `version` en `Cargo.toml` (y en `packaging/macos/Info.plist`), haz commit y empuja una etiqueta `v<versión>`, por ejemplo `git tag v0.2.0 && git push origin v0.2.0`. Las versiones con guion (`0.2.0-beta.1`) se publican como prerelease.
+
+El workflow de cada plataforma también genera un paquete descargable como artefacto de la ejecución. También puedes generarlo con:
 
 ```sh
 ./scripts/package.sh
 ```
 
 - Linux genera `dist/fex-linux-x86_64.tar.gz` (o la arquitectura de la máquina). Extrae el archivo y ejecuta `./fex/install.sh`. Instala el binario en `~/.local/bin` y el acceso del lanzador en el directorio de aplicaciones del usuario. El instalador necesita Python 3.
-- macOS genera `dist/Fex-macos-arm64.zip`. Extrae `Fex.app` y cópiala a Aplicaciones. El paquete de esta beta se genera sin firma Developer ID ni notarización.
+- macOS genera `dist/Fex-macos-arm64.zip`. Extrae `Fex.app` y cópiala a Aplicaciones. El paquete de esta beta se genera sin firma Developer ID ni notarización: macOS lo bloquea la primera vez; ábrelo con clic derecho → Abrir, o ejecuta `xattr -dr com.apple.quarantine /Applications/Fex.app`.
 
 ## Validación de la beta
 

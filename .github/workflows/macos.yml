@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # release.yml la llama con una etiqueta `v*` para publicar el paquete.
+  workflow_call:
 
 permissions:
   contents: read
@@ -35,9 +37,9 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        # Solo en main: en una PR acaba de ejecutarse su código (tests, build.rs) en esta misma
-        # máquina, y podría dejar algo esperando al certificado.
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.MACOS_CERTIFICATE != '' }}
+        # Solo en main y en las etiquetas de versión: en una PR acaba de ejecutarse su código
+        # (tests, build.rs) en esta misma máquina, y podría dejar algo esperando al certificado.
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && env.MACOS_CERTIFICATE != '' }}
         run: |
           set -euo pipefail
           keychain="$RUNNER_TEMP/fex.keychain-db"
