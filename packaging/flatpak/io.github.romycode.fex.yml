@@ -56,10 +56,7 @@ modules:
       - cargo --offline build --release --locked --verbose
       - install -Dm755 target/release/fex /app/bin/fex
       - install -Dm644 packaging/linux/fex.desktop /app/share/applications/fex.desktop
-      # TODO: fex has no dedicated app icon yet. scripts/package.sh ships
-      # assets/icons/folder.svg as fex.svg, so the same file is used here.
-      # Replace it when a real app icon exists.
-      - install -Dm644 assets/icons/folder.svg /app/share/icons/hicolor/scalable/apps/fex.svg
+      - install -Dm644 packaging/icons/fex.svg /app/share/icons/hicolor/scalable/apps/fex.svg
       - install -Dm644 LICENSE /app/share/licenses/io.github.romycode.fex/LICENSE
     sources:
       - type: dir

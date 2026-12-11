@@ -40,7 +40,6 @@ package() {
   cd "$pkgname"
   install -Dm755 target/release/fex "$pkgdir/usr/bin/fex"
   install -Dm644 packaging/linux/fex.desktop "$pkgdir/usr/share/applications/fex.desktop"
-  # No dedicated app icon yet: reuse the one scripts/package.sh ships as fex.svg.
-  install -Dm644 assets/icons/folder.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/fex.svg"
+  install -Dm644 packaging/icons/fex.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/fex.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

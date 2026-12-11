@@ -16,8 +16,11 @@ source, target, executable = sys.argv[1:]
 escaped = executable.replace('\\', '\\\\').replace('"', '\\"').replace('`', '\\`').replace('$', '\\$').replace('%', '%%')
 target = Path(target)
 target.parent.mkdir(parents=True, exist_ok=True)
-target.write_text(Path(source).read_text().replace('Exec=fex %f', 'Exec="' + escaped + '" %f'))
+target.write_text(Path(source).read_text().replace('Exec=fex ', 'Exec="' + escaped + '" '))
 PY
+if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -f "$data_dir/icons/hicolor/index.theme" ]; then
+    gtk-update-icon-cache -q -t "$data_dir/icons/hicolor" || true
+fi
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$data_dir/applications"
 fi
