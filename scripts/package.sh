@@ -10,7 +10,7 @@ case "$(uname -s)" in
         trap 'rm -rf "$bundle"' EXIT
         mkdir -p "$bundle/fex"
         cp target/release/fex packaging/linux/fex.desktop packaging/linux/install.sh "$bundle/fex/"
-        cp assets/icons/folder.svg "$bundle/fex/fex.svg"
+        cp packaging/icons/fex.svg "$bundle/fex/fex.svg"
         cp LICENSE README.md "$bundle/fex/"
         mkdir -p dist
         tar -C "$bundle" -czf "dist/fex-linux-$(uname -m).tar.gz" fex
@@ -20,7 +20,7 @@ case "$(uname -s)" in
         bundle=$(mktemp -d)
         trap 'rm -rf "$bundle"' EXIT
         mkdir -p "$bundle/Fex.app/Contents/MacOS" "$bundle/Fex.app/Contents/Resources"
-        cp LICENSE "$bundle/Fex.app/Contents/Resources/"
+        cp LICENSE packaging/icons/fex.icns "$bundle/Fex.app/Contents/Resources/"
         cp target/aarch64-apple-darwin/release/fex "$bundle/Fex.app/Contents/MacOS/fex"
         cp packaging/macos/Info.plist "$bundle/Fex.app/Contents/"
         mkdir -p dist
